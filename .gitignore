@@ -8,6 +8,7 @@ data/processed/*
 # Trained model artifacts (excluded by default; see Week 8 deployment notes)
 models/*
 !models/.gitkeep
+!models/feature_schema.json
 # Uncomment to commit a single small final model file for Week 8:
 # !models/best_model.joblib
 
