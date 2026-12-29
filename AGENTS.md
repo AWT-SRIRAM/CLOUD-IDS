@@ -7,9 +7,9 @@ Every phase follows: **plan → approve → build → run → explain → commit
 - Do not build ahead of the approved phase.
 - Ask before installing heavy dependencies or changing model scope.
 - Once a phase/update is approved and completed, commit and push changes to `origin main` (`https://github.com/AWT-SRIRAM/CLOUD-IDS`).
-- **Minimum for review:** Weeks 1–7 (complete local core). Weeks 8–12 add zero-card online deployment (Hugging Face Spaces + Cloudflare D1 + Cloudflare Pages + GitHub Pages), live packet capture, and optional extensions.
+- **Minimum for review:** Phases 1–7 (complete local core). Phases 8–11 add zero-card online deployment (Hugging Face Spaces + Cloudflare D1 + Cloudflare Pages + GitHub Pages), live packet capture, optional extensions, and final packaging.
 
-## 2. Core Engineering Rules (Weeks 2–7)
+## 2. Core Engineering Rules (Phases 2–7)
 - **RAM Budget (16 GB Windows 11):** Load the corrected CICIDS2017 dataset in chunks; never assume the full raw CSVs fit comfortably in memory alongside notebooks/tools.
 - **Data Splitting & Evaluation Hygiene:**
   - Split into **train / validation / test** sets.
@@ -24,15 +24,15 @@ Every phase follows: **plan → approve → build → run → explain → commit
 - **Explainability (SHAP):**
   - Save SHAP artifacts alongside the winning tree model so flagged alerts carry human-readable feature attributions.
 - **Shared SQLite Schema (`db/schema.sql`):**
-  - Define the `alerts` table once in `db/schema.sql` with indexes on `created_at` and `severity` for both local SQLite (Week 5) and Cloudflare D1 (Week 8).
+  - Define the `alerts` table once in `db/schema.sql` with indexes on `created_at` and `severity` for both local SQLite (Phase 5) and Cloudflare D1 (Phase 8).
 - **Data & Model Tracking:**
   - Keep `data/raw/` and `data/processed/` gitignored.
   - Keep `data/sample.csv` tracked in Git for dashboard CSV replay.
-  - Keep `models/*` gitignored by default (Week 8 may upload the model directly to HF Space or add an explicit `!models/best_model.joblib` exception).
+  - Keep `models/*` gitignored by default (Phase 8 may upload the model directly to HF Space or add an explicit `!models/best_model.joblib` exception).
 - **Local AI Incident Reporting:**
   - Use **local Ollama** with a fixed prompt template to summarize structured alerts. Always keep outputs verifiable against raw alert fields.
 
-## 3. Online Deployment Rules (Week 8 — Zero Billing Card)
+## 3. Online Deployment Rules (Phase 8 — Zero Billing Card)
 - **Hugging Face Spaces (`hf_space/`):**
   - Free personal accounts (>30 days, verified email) use **Gradio ZeroGPU** (Docker/Streamlit Spaces require PRO).
   - Keep tree-model and SHAP inference **outside `@spaces.GPU`** so CPU inference does not burn the 5-minute/day GPU quota.
@@ -53,6 +53,6 @@ Every phase follows: **plan → approve → build → run → explain → commit
   - Use only for temporary live HTTPS demos of the local FastAPI/Streamlit + Ollama stack (`cloudflared tunnel --url http://localhost:8501`).
   - Account for random `trycloudflare.com` URL per run, 200 in-flight request limit, no SSE, and no uptime guarantee.
 
-## 4. Live Packet Capture Rules (Week 9)
+## 4. Live Packet Capture Rules (Phase 9)
 - Use the **exact same CICFlowMeter version** that generated the corrected CICIDS2017 dataset for extracting flows from VM normal/scan traffic.
 - Always keep `data/sample.csv` replay working as the guaranteed demo fallback.

@@ -1,12 +1,12 @@
 # CLOUD-IDS — Machine Learning-Based Cloud Intrusion Detection System with LLM-Assisted Incident Reporting
 
-An end-to-end network/cloud intrusion detection system (IDS) built on Windows 11 (16 GB RAM). Weeks 1–7 deliver a complete self-contained **local core** (FastAPI + SQLite + Streamlit + SHAP + local Ollama), and Weeks 8–12 add a **zero-card online architecture** (**Hugging Face Spaces** + **Cloudflare D1** + **Cloudflare Pages** + **GitHub Pages**), live packet capture, and optional extensions.
+An end-to-end network/cloud intrusion detection system (IDS) built on Windows 11 (16 GB RAM). Development runs **phase by phase** using explicit exit checks: Phases 1–7 deliver a complete self-contained **local core** (FastAPI + SQLite + Streamlit + SHAP + local Ollama), and Phases 8–11 add a **zero-card online architecture** (**Hugging Face Spaces** + **Cloudflare D1** + **Cloudflare Pages** + **GitHub Pages**), live packet capture, optional extensions, and final packaging.
 
 See [docs/blueprint.md](docs/blueprint.md) for the full project blueprint and [AGENTS.md](AGENTS.md) for engineering rules and the phase workflow.
 
 ---
 
-## Online Architecture & Live Links *(populated in Week 8)*
+## Online Architecture & Live Links *(populated in Phase 8)*
 
 ```text
 Hugging Face Space (ML + SHAP) ──(HTTPS 443 / D1 REST API)──▶ Cloudflare D1
@@ -55,8 +55,8 @@ CLOUD-IDS/
 │   └── workflows/             # CI tests + GitHub Pages deploy for site/
 ├── docs/
 │   ├── blueprint.md           # Master project blueprint and 12-week plan
-│   ├── demo_script.md         # Live demo walkthrough script (Week 12)
-│   └── report_notes.md        # Methodology, metrics, and figures (Week 12)
+│   ├── demo_script.md         # Live demo walkthrough script (Phase 11)
+│   └── report_notes.md        # Methodology, metrics, and figures (Phase 11)
 ├── db/
 │   └── schema.sql             # Shared SQLite / Cloudflare D1 schema + indexes
 ├── data/
@@ -99,7 +99,7 @@ CLOUD-IDS/
 
 ## Local Setup (Windows 11)
 
-> Placeholder — run commands will be expanded as each module is built in Weeks 2–7.
+> Placeholder — run commands will be expanded as each module is built in Phases 2–7.
 
 ```powershell
 # 1. Create and activate virtual environment
@@ -110,7 +110,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-For an on-demand HTTPS URL during a local viva demo with Ollama (Week 8):
+For an on-demand HTTPS URL during a local viva demo with Ollama (Phase 8):
 
 ```powershell
 cloudflared tunnel --url http://localhost:8501
@@ -118,20 +118,20 @@ cloudflared tunnel --url http://localhost:8501
 
 ---
 
-## 12-Week Execution Timeline
+## Phase-by-Phase Build Flow
 
-| Week | Phase | Build | You Do |
-|---|---|---|---|
-| 1 | Approval and setup | Folders, README, `.gitignore`, `AGENTS.md`, `db/schema.sql` stub | Get guide approval, verify HF account (>30 days, email verified), first commit |
-| 2 | Data | Cleaning & splitting notebook, `src/preprocess.py` | Download corrected CICIDS2017, check class counts |
-| 3 | ML | Random Forest, XGBoost, MLflow | Run in Colab, compare recall and F1 on validation set |
-| 4 | Explainability | SHAP, saved best model, single test-set evaluation | Check that explanations make sense |
-| 5 | API | FastAPI (using `src/preprocess.py`), SQLite (`db/schema.sql`), tests | Send test records |
-| 6 | Dashboard | Local Streamlit UI, `data/sample.csv` replay, severity | Run the full local demo |
-| 7 | AI report | Ollama fixed template | Verify reports against alerts |
-| 8 | Online deploy | `hf_space/` (Gradio ZeroGPU + D1 REST), `frontend/` (Cloudflare Pages + D1 binding), `site/` (GitHub Pages) | Create D1 DB, apply `db/schema.sql`, set HF secrets, test all 3 URLs |
-| 9 | Live capture | `pcap`-to-API script (matching CICFlowMeter version) | Set up VM, test normal and scan traffic |
-| 10–11 | Extras | 1D-CNN, Telegram, MITRE mapping | Confirm the core still works |
-| 12 | Finish | README, demo script, `site/` metrics update | Report, backup video, two rehearsals |
+| Phase | Focus | Build | You Do | Exit Check (Move On When...) |
+|---|---|---|---|---|
+| **1** | Setup | Folders, `README.md`, `.gitignore`, `AGENTS.md`, `db/schema.sql` stub | First commit; verify HF account (>30 days, verified email) | Clean `git status`, pushed to `CLOUD-IDS` |
+| **2** | Data | `01_data_cleaning.ipynb`, `src/preprocess.py`, `data/sample.csv` | Download corrected CICIDS2017, check class counts | Clean train/val/test splits + `data/sample.csv` ready |
+| **3** | ML | `02_ml_training.ipynb` (RF, XGBoost, MLflow) | Run in Colab, compare validation recall & F1 | Best model selected on validation set |
+| **4** | Explainability | `03_shap_analysis.ipynb`, saved model, single test-set eval | Sanity-check SHAP reasons against attack types | Final test metrics recorded & model saved |
+| **5** | API | FastAPI (`src/preprocess.py`), local SQLite (`db/schema.sql`), tests | Send test records, run `pytest` | All API & preprocessing tests pass |
+| **6** | Local UI | Streamlit dashboard, `data/sample.csv` replay, severity labels | Run end-to-end local replay demo | Alerts + SHAP render cleanly in browser |
+| **7** | AI Report | Local Ollama fixed-template reporter | Verify generated reports against raw alerts | **Core milestone complete** (full local viva demo works) |
+| **8** | Online Stack | `hf_space/` (Gradio + D1 REST), `frontend/` (CF Pages + D1), `site/` (GH Pages) | Create D1 DB, apply `db/schema.sql`, set HF secrets, deploy | All 3 live URLs work & alert written from HF appears on CF Pages |
+| **9** | Live Capture | `capture/pcap_to_api.py` (matching CICFlowMeter version) | Test normal & scan traffic from VM | Live flow hits API and logs an alert |
+| **10** | Extras *(Optional)* | 1D-CNN notebook, Telegram alerts, MITRE mapping | Re-test core after each addition | Core + online demo still pass untouched |
+| **11** | Finish | Final `README.md`, `demo_script.md`, `site/` metrics update | Project report, backup video, two rehearsals | Ready for submission and viva |
 
-**Workflow for every phase:** plan → approve → build → run → explain → commit & push.
+**Loop for every phase:** `plan → approve → build → run exit check → commit & push → immediately start next phase.`
