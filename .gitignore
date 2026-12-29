@@ -1,0 +1,50 @@
+# Data (keep data/sample.csv tracked for dashboard replay)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/sample.csv
+
+# Trained model artifacts (excluded by default; see Week 8 deployment notes)
+models/*
+!models/.gitkeep
+# Uncomment to commit a single small final model file for Week 8:
+# !models/best_model.joblib
+
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+
+# MLflow local runs
+mlruns/
+mlartifacts/
+
+# Python environments & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

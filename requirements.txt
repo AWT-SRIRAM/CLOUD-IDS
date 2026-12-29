@@ -1,0 +1,28 @@
+# Local development dependencies (Weeks 2-7).
+# Keep hf_space/requirements.txt separate and slim for Week 8.
+
+# Data & ML core
+numpy
+pandas
+scikit-learn
+xgboost
+joblib
+mlflow
+
+# Explainability
+shap
+
+# Backend API & persistence
+fastapi
+uvicorn[standard]
+pydantic
+python-dotenv
+supabase
+
+# Local dashboard
+streamlit
+
+# Testing & HTTP clients
+pytest
+httpx
+requests
