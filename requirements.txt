@@ -17,7 +17,6 @@ fastapi
 uvicorn[standard]
 pydantic
 python-dotenv
-supabase
 
 # Local dashboard
 streamlit

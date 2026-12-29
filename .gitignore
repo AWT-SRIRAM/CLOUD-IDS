@@ -42,6 +42,9 @@ env/
 # Jupyter notebooks
 .ipynb_checkpoints/
 
+# Cloudflare Wrangler local state
+.wrangler/
+
 # OS & editor files
 .DS_Store
 Thumbs.db
