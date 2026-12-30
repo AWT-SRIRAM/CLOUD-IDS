@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CLOUD-IDS — Live Alert Dashboard</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>CLOUD-IDS Live Alert Dashboard</h1>
+      <p class="subtitle">Cloudflare Pages + Native D1 Binding (zero credentials in browser)</p>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-secondary" href="https://huggingface.co/spaces" target="_blank" rel="noopener noreferrer">
+        Open HF Space Scorer
+      </a>
+      <button id="refresh-btn" class="btn btn-primary" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="status-banner" class="banner hidden" role="status"></section>
+
+    <section class="kpi-grid" aria-label="Alert summary">
+      <article class="kpi-card">
+        <span class="kpi-label">Total Alerts</span>
+        <strong id="kpi-total" class="kpi-value">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Critical / High</span>
+        <strong id="kpi-crit-high" class="kpi-value kpi-danger">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Medium / Low</span>
+        <strong id="kpi-med-low" class="kpi-value kpi-warn">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Top Attack Family</span>
+        <strong id="kpi-top-label" class="kpi-value">—</strong>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Flagged Alerts</h2>
+        <div class="filters">
+          <label for="severity-select">Severity</label>
+          <select id="severity-select">
+            <option value="ALL">ALL</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+            <option value="INFO">INFO</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Timestamp</th>
+              <th>Severity</th>
+              <th>Predicted Label</th>
+              <th>Confidence</th>
+              <th>Source</th>
+            </tr>
+          </thead>
+          <tbody id="alerts-tbody">
+            <tr><td colspan="6" class="muted">Loading alerts...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="detail-panel" class="panel hidden">
+      <div class="panel-header">
+        <h2 id="detail-title">Alert Detail</h2>
+        <span id="detail-badge" class="badge"></span>
+      </div>
+      <p id="detail-meta" class="muted"></p>
+      <h3>Top SHAP Feature Attributions</h3>
+      <div id="shap-list" class="shap-list"></div>
+    </section>
+  </main>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

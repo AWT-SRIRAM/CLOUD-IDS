@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CLOUD-IDS — ML Cloud Intrusion Detection System</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="container">
+      <p class="eyebrow">Academic Showcase • Zero-Card Online Stack</p>
+      <h1>CLOUD-IDS</h1>
+      <p class="lead">
+        Machine Learning-Based Cloud Intrusion Detection System with SHAP Explainability
+        and Local Ollama Incident Reporting.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">
+          GitHub Repository
+        </a>
+        <a class="btn btn-secondary" href="#links">Live Demo Links</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>System Architecture</h2>
+      <div class="arch-flow">
+        <span>Hugging Face Space (Gradio + SHAP on CPU)</span>
+        <span class="arrow">──HTTPS 443──▶</span>
+        <span>Cloudflare D1 (SQLite)</span>
+        <span class="arrow">◀──Native Binding──</span>
+        <span>Cloudflare Pages Dashboard</span>
+      </div>
+      <p class="muted">
+        Local viva stack runs <strong>FastAPI + SQLite + Streamlit + local Ollama</strong>
+        sharing the exact same <code>src/preprocess.py</code>, <code>src/explain.py</code>,
+        and <code>db/schema.sql</code> schema.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Model Metrics <em>(populated after Phase 4 final test run)</em></h2>
+      <div class="metrics-grid">
+        <div class="metric"><span>Dataset</span><strong>Corrected CICIDS2017</strong></div>
+        <div class="metric"><span>Winning Model</span><strong>TBD (RF / XGBoost)</strong></div>
+        <div class="metric"><span>Test Binary Recall</span><strong>TBD</strong></div>
+        <div class="metric"><span>Test Macro F1</span><strong>TBD</strong></div>
+      </div>
+    </section>
+
+    <section id="links" class="card">
+      <h2>Live Demo Links <em>(zero secrets on this static page)</em></h2>
+      <ul class="link-list">
+        <li><strong>Hugging Face Space (ML + SHAP Engine):</strong> <span class="muted">TBD — update after Phase 8 deploy</span></li>
+        <li><strong>Cloudflare Pages (Live Alert Dashboard):</strong> <span class="muted">TBD — update after Phase 8 deploy</span></li>
+        <li><strong>Source Code:</strong> <a href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">github.com/AWT-SRIRAM/CLOUD-IDS</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>CLOUD-IDS • Built with shared preprocessing, strict validation hygiene, and grounded explainability.</p>
+  </footer>
+</body>
+</html>

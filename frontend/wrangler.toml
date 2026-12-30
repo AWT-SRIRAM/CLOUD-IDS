@@ -1,0 +1,9 @@
+# Cloudflare Pages + D1 binding configuration (IDs only — NEVER put API tokens here).
+name = "cloud-ids-dashboard"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "."
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cloud-ids-alerts"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
