@@ -270,6 +270,12 @@ def main() -> None:
         f"**Time:** `{selected['created_at']}`",
         unsafe_allow_html=True,
     )
+    mitre = selected.get("mitre")
+    if isinstance(mitre, dict) and mitre.get("technique_id"):
+        st.caption(
+            f"MITRE ATT&CK: **[{mitre['technique_id']}]({mitre.get('url', '')})** — "
+            f"{mitre.get('technique_name', '')} *(Tactic: {mitre.get('tactic', '')})*"
+        )
 
     shap_items = selected.get("shap") or []
     if shap_items:

@@ -30,6 +30,7 @@ from api.database import (
     list_alerts,
     update_alert_report,
 )
+from api.notifier import is_telegram_configured, notify_high_severity_alert
 from api.reporter import (
     OllamaUnavailableError,
     check_report_grounding,
@@ -39,6 +40,7 @@ from api.reporter import (
 )
 from api.severity import classify_severity
 from src.explain import create_explainer, explain_predictions
+from src.mitre import map_label_to_mitre
 from src.preprocess import load_schema, transform_features
 
 load_dotenv()
@@ -191,6 +193,7 @@ def create_app() -> FastAPI:
             confidence = float(proba_row[cls_id])
             is_attack = cls_id != state.benign_id
             severity = classify_severity(predicted_label, confidence)
+            mitre = map_label_to_mitre(predicted_label)
 
             alert_id: int | None = None
             if is_attack or store_benign:
@@ -203,6 +206,8 @@ def create_app() -> FastAPI:
                     db_path=state.db_path,
                 )
                 alert_id = int(stored["id"])
+                if is_attack and is_telegram_configured():
+                    notify_high_severity_alert({**stored, "mitre": mitre})
 
             results.append(
                 {
@@ -211,6 +216,7 @@ def create_app() -> FastAPI:
                     "is_attack": is_attack,
                     "confidence": round(confidence, 6),
                     "severity": severity,
+                    "mitre": mitre,
                     "alert_id": alert_id,
                     "persisted": alert_id is not None,
                     "shap": shap_reasons,
@@ -275,6 +281,8 @@ def create_app() -> FastAPI:
             severity=severity,
             db_path=state.db_path,
         )
+        for alert in alerts:
+            alert["mitre"] = map_label_to_mitre(str(alert.get("predicted_label", "")))
         return {"count": len(alerts), "alerts": alerts}
 
     @app.get("/alerts/{alert_id}")
@@ -283,6 +291,7 @@ def create_app() -> FastAPI:
         alert = get_alert_by_id(alert_id, db_path=state.db_path)
         if alert is None:
             raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
+        alert["mitre"] = map_label_to_mitre(str(alert.get("predicted_label", "")))
         return alert
 
     @app.post("/alerts/{alert_id}/report")
@@ -295,6 +304,7 @@ def create_app() -> FastAPI:
         alert = get_alert_by_id(alert_id, db_path=state.db_path)
         if alert is None:
             raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
+        alert["mitre"] = map_label_to_mitre(str(alert.get("predicted_label", "")))
 
         existing = alert.get("report_text")
         if existing and not force:

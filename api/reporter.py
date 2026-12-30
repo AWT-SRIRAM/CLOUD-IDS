@@ -73,6 +73,13 @@ def build_incident_prompt(alert: dict[str, Any]) -> str:
     severity = alert.get("severity", "UNKNOWN")
     shap_items = alert.get("shap") or []
     shap_block = _format_shap_lines(shap_items)
+    mitre = alert.get("mitre")
+    mitre_line = (
+        f"- MITRE ATT&CK: {mitre.get('technique_id')} — {mitre.get('technique_name')} "
+        f"(Tactic: {mitre.get('tactic')})\n"
+        if isinstance(mitre, dict) and mitre.get("technique_id")
+        else "- MITRE ATT&CK: Not applicable / unmapped\n"
+    )
 
     is_benign = str(label).strip().upper() == "BENIGN"
     benign_note = (
@@ -101,7 +108,7 @@ VERIFIED ALERT DATA:
 - Predicted Label: {label}
 - Confidence: {confidence:.4f} ({confidence:.2%})
 - Severity: {severity}
-
+{mitre_line}
 TOP SHAP FEATURE ATTRIBUTIONS:
 {shap_block}
 
@@ -149,6 +156,12 @@ def generate_fallback_report(alert: dict[str, Any]) -> str:
     confidence = float(alert.get("confidence", 0.0))
     severity = str(alert.get("severity", "UNKNOWN"))
     shap_items = alert.get("shap") or []
+    mitre = alert.get("mitre")
+    mitre_md = (
+        f"- **MITRE ATT&CK:** `{mitre['technique_id']}` — {mitre['technique_name']} ({mitre['tactic']})\n"
+        if isinstance(mitre, dict) and mitre.get("technique_id")
+        else ""
+    )
     is_benign = label.strip().upper() == "BENIGN"
 
     if is_benign:
@@ -183,6 +196,7 @@ def generate_fallback_report(alert: dict[str, Any]) -> str:
         f"- **Severity:** {severity}\n"
         f"- **Source:** {source}\n"
         f"- **Timestamp:** {created_at}\n\n"
+        f"{mitre_md}"
         f"## Key SHAP Evidence\n{evidence_lines}\n\n"
         f"## Recommended Actions\n{actions}\n\n"
         f"## Verification Checklist\n"
