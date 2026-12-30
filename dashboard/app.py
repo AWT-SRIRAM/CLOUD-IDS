@@ -279,13 +279,54 @@ def main() -> None:
     else:
         st.info("No SHAP attribution data attached to this alert.")
 
-    # Phase 7 Ollama Incident Report slot
+    # Phase 7 Ollama Incident Report section
     st.subheader("AI Incident Report (Ollama)")
+    alert_id = int(selected["id"])
+    grounding_key = f"report_grounding_{alert_id}"
+
+    rc1, rc2 = st.columns([2, 1])
+    use_fallback = rc2.checkbox(
+        "Use offline template fallback",
+        value=False,
+        help="Uses deterministic template when local Ollama is stopped.",
+    )
+    btn_label = "Regenerate AI Incident Report" if selected.get("report_text") else "Generate AI Incident Report"
+    if rc1.button(btn_label, key=f"gen_report_{alert_id}"):
+        with st.spinner("Generating grounded incident report..."):
+            try:
+                res = client.generate_report(
+                    alert_id,
+                    force=bool(selected.get("report_text")),
+                    use_fallback=use_fallback,
+                )
+                st.session_state[grounding_key] = {
+                    "grounding_passed": res.get("grounding_passed", True),
+                    "grounding_warnings": res.get("grounding_warnings", []),
+                    "generator": res.get("generator", "unknown"),
+                }
+                st.rerun()
+            except httpx.HTTPStatusError as exc:
+                detail = exc.response.text
+                try:
+                    detail = exc.response.json().get("detail", detail)
+                except ValueError:
+                    pass
+                st.error(f"Report generation failed ({exc.response.status_code}): {detail}")
+            except httpx.HTTPError as exc:
+                st.error(f"Could not reach FastAPI report endpoint: {exc}")
+
     report_text = selected.get("report_text")
     if report_text:
+        g_info = st.session_state.get(grounding_key)
+        if g_info is not None:
+            if g_info["grounding_passed"]:
+                st.success(f"Grounding check passed (`{g_info['generator']}`) — all required sections and alert fields verified.")
+            else:
+                warn_text = "; ".join(g_info["grounding_warnings"])
+                st.warning(f"Grounding check warnings (`{g_info['generator']}`): {warn_text}")
         st.markdown(report_text)
     else:
-        st.info("No Ollama incident report generated for this alert yet (wired in Phase 7).")
+        st.info("No incident report generated for this alert yet. Click **Generate AI Incident Report** above.")
 
 
 if __name__ == "__main__":

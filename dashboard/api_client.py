@@ -131,3 +131,24 @@ class IDSClient:
             resp = client.post(f"{self.base_url}/predict/batch", json=payload)
             resp.raise_for_status()
             return resp.json()
+
+    def generate_report(
+        self,
+        alert_id: int,
+        *,
+        force: bool = False,
+        use_fallback: bool = False,
+        timeout: float = 95.0,
+    ) -> dict[str, Any]:
+        """POST /alerts/{alert_id}/report to generate/cache an incident summary."""
+        params = {
+            "force": str(bool(force)).lower(),
+            "use_fallback": str(bool(use_fallback)).lower(),
+        }
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(
+                f"{self.base_url}/alerts/{int(alert_id)}/report",
+                params=params,
+            )
+            resp.raise_for_status()
+            return resp.json()

@@ -28,6 +28,14 @@ from api.database import (
     init_db,
     insert_alert,
     list_alerts,
+    update_alert_report,
+)
+from api.reporter import (
+    OllamaUnavailableError,
+    check_report_grounding,
+    generate_fallback_report,
+    generate_ollama_report,
+    get_ollama_config,
 )
 from api.severity import classify_severity
 from src.explain import create_explainer, explain_predictions
@@ -276,6 +284,49 @@ def create_app() -> FastAPI:
         if alert is None:
             raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
         return alert
+
+    @app.post("/alerts/{alert_id}/report")
+    def create_alert_report(
+        alert_id: int,
+        force: bool = Query(default=False),
+        use_fallback: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        state: AppState = app.state.ids
+        alert = get_alert_by_id(alert_id, db_path=state.db_path)
+        if alert is None:
+            raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
+
+        existing = alert.get("report_text")
+        if existing and not force:
+            grounding = check_report_grounding(existing, alert)
+            return {
+                "alert_id": int(alert_id),
+                "report_text": existing,
+                "generator": "cached",
+                "cached": True,
+                **grounding,
+            }
+
+        _, ollama_model, _ = get_ollama_config()
+        if use_fallback:
+            report_text = generate_fallback_report(alert)
+            generator = "deterministic_fallback"
+        else:
+            try:
+                report_text = generate_ollama_report(alert)
+                generator = f"ollama:{ollama_model}"
+            except OllamaUnavailableError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        update_alert_report(alert_id, report_text, db_path=state.db_path)
+        grounding = check_report_grounding(report_text, alert)
+        return {
+            "alert_id": int(alert_id),
+            "report_text": report_text,
+            "generator": generator,
+            "cached": False,
+            **grounding,
+        }
 
     @app.get("/stats")
     def stats() -> dict[str, Any]:
