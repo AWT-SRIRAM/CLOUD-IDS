@@ -10,6 +10,7 @@ models/*
 !models/.gitkeep
 !models/feature_schema.json
 !models/model_metadata.json
+!models/shap_summary.json
 # Uncomment to commit a single small final model file for Week 8:
 # !models/best_model.joblib
 
