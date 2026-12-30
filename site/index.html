@@ -12,8 +12,8 @@
       <p class="eyebrow">Academic Showcase • Zero-Card Online Stack</p>
       <h1>CLOUD-IDS</h1>
       <p class="lead">
-        Machine Learning-Based Cloud Intrusion Detection System with SHAP Explainability
-        and Local Ollama Incident Reporting.
+        Machine Learning-Based Cloud Intrusion Detection System with SHAP Explainability,
+        MITRE ATT&amp;CK Mapping, and Grounded Local Ollama Incident Reporting.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">
@@ -37,25 +37,39 @@
       <p class="muted">
         Local viva stack runs <strong>FastAPI + SQLite + Streamlit + local Ollama</strong>
         sharing the exact same <code>src/preprocess.py</code>, <code>src/explain.py</code>,
-        and <code>db/schema.sql</code> schema.
+        <code>src/mitre.py</code>, and <code>db/schema.sql</code> schema.
+        Optional live packet capture feeds flows via <code>capture/pcap_to_api.py</code>
+        with <code>data/sample.csv</code> replay as the guaranteed fallback.
       </p>
     </section>
 
     <section class="card">
-      <h2>Model Metrics <em>(populated after Phase 4 final test run)</em></h2>
+      <h2>Model Metrics <em>(update placeholders after running Notebooks 01–03)</em></h2>
       <div class="metrics-grid">
-        <div class="metric"><span>Dataset</span><strong>Corrected CICIDS2017</strong></div>
-        <div class="metric"><span>Winning Model</span><strong>TBD (RF / XGBoost)</strong></div>
-        <div class="metric"><span>Test Binary Recall</span><strong>TBD</strong></div>
-        <div class="metric"><span>Test Macro F1</span><strong>TBD</strong></div>
+        <div class="metric"><span>Dataset</span><strong>Distrinet Corrected CICIDS2017</strong></div>
+        <div class="metric"><span>Winning Model</span><strong>[PENDING_REAL_METRICS]</strong></div>
+        <div class="metric"><span>Test Binary Recall</span><strong>[PENDING_REAL_METRICS]</strong></div>
+        <div class="metric"><span>Test Binary F1</span><strong>[PENDING_REAL_METRICS]</strong></div>
+        <div class="metric"><span>Test Macro F1</span><strong>[PENDING_REAL_METRICS]</strong></div>
+        <div class="metric"><span>Test FPR</span><strong>[PENDING_REAL_METRICS]</strong></div>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>Key Engineering Highlights</h2>
+      <ul class="link-list">
+        <li><strong>Leakage-Free Data Hygiene:</strong> Deduplication before 70/15/15 stratified split; Distrinet <code>Attempted Category</code> and identifier columns dropped; train-only median imputation.</li>
+        <li><strong>CPU-Safe Explainability:</strong> Reusable <code>TreeExplainer</code> with unambiguous <code>direction</code> and <code>risk_effect</code> semantics for both <code>BENIGN</code> and attack flows.</li>
+        <li><strong>Grounded LLM Reporting:</strong> Local Ollama (<code>temperature=0.1</code>) fixed 5-section template with automated grounding verification and MITRE ATT&amp;CK context.</li>
+        <li><strong>Zero-Card Deployment:</strong> Parameterized Cloudflare D1 REST writes, native Pages Functions bindings, and zero secrets in static sites.</li>
+      </ul>
     </section>
 
     <section id="links" class="card">
       <h2>Live Demo Links <em>(zero secrets on this static page)</em></h2>
       <ul class="link-list">
-        <li><strong>Hugging Face Space (ML + SHAP Engine):</strong> <span class="muted">TBD — update after Phase 8 deploy</span></li>
-        <li><strong>Cloudflare Pages (Live Alert Dashboard):</strong> <span class="muted">TBD — update after Phase 8 deploy</span></li>
+        <li><strong>Hugging Face Space (ML + SHAP Engine):</strong> <span class="muted">[PENDING_HF_SPACE_URL]</span></li>
+        <li><strong>Cloudflare Pages (Live Alert Dashboard):</strong> <span class="muted">[PENDING_CF_PAGES_URL]</span></li>
         <li><strong>Source Code:</strong> <a href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">github.com/AWT-SRIRAM/CLOUD-IDS</a></li>
       </ul>
     </section>

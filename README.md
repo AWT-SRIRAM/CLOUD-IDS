@@ -1,105 +1,44 @@
 # CLOUD-IDS — Machine Learning-Based Cloud Intrusion Detection System with LLM-Assisted Incident Reporting
 
-An end-to-end network/cloud intrusion detection system (IDS) built on Windows 11 (16 GB RAM). Development runs **phase by phase** using explicit exit checks: Phases 1–7 deliver a complete self-contained **local core** (FastAPI + SQLite + Streamlit + SHAP + local Ollama), and Phases 8–11 add a **zero-card online architecture** (**Hugging Face Spaces** + **Cloudflare D1** + **Cloudflare Pages** + **GitHub Pages**), live packet capture, optional extensions, and final packaging.
+An end-to-end network/cloud intrusion detection system (IDS) built on Windows 11 (16 GB RAM). Phases 1–7 deliver a complete self-contained **local core** (FastAPI + SQLite + Streamlit + SHAP + MITRE ATT&CK + local Ollama), Phases 8–10 add a **zero-card online architecture** (**Hugging Face Spaces** + **Cloudflare D1** + **Cloudflare Pages** + **GitHub Pages**), live packet capture, and optional extensions (Telegram notifier + 1D-CNN benchmark).
 
-See [docs/blueprint.md](docs/blueprint.md) for the full project blueprint and [AGENTS.md](AGENTS.md) for engineering rules and the phase workflow.
+See [docs/blueprint.md](docs/blueprint.md), [docs/demo_script.md](docs/demo_script.md), and [docs/report_notes.md](docs/report_notes.md) for full details.
 
 ---
 
-## Online Architecture & Live Links *(populated in Phase 8)*
+## Online Architecture & Live Links
 
 ```text
-Hugging Face Space (ML + SHAP) ──(HTTPS 443 / D1 REST API)──▶ Cloudflare D1
-                                                                   ▲
-Cloudflare Pages Frontend ◀──(Native D1 Binding)── Pages Functions ┘
+Hugging Face Space (ML + SHAP on CPU) ──(HTTPS 443 / D1 REST API)──▶ Cloudflare D1
+                                                                          ▲
+Cloudflare Pages Frontend ◀──(Native D1 Binding)── Pages Functions ───────┘
 ```
 
-*(**GitHub Pages** hosts `site/` as the static academic showcase linking to both live apps.)*
+*(**GitHub Pages** hosts `site/` as the static academic showcase linking to both live apps — zero secrets.)*
 
 | Platform | Role | Live URL |
 |---|---|---|
-| **Hugging Face Spaces** | Online ML + SHAP engine (`hf_space/`, Gradio ZeroGPU) | _TBD_ |
+| **Hugging Face Spaces** | Online ML + SHAP engine (`hf_space/`, Gradio ZeroGPU, CPU-only) | `[PENDING_HF_SPACE_URL]` |
 | **Cloudflare D1** | Serverless SQLite alert DB reusing `db/schema.sql` | _Internal binding / REST API_ |
-| **Cloudflare Pages** | Live web dashboard (`frontend/` + native D1 Functions) | _TBD_ |
-| **GitHub Pages** | Static showcase & metrics site (`site/`, zero secrets) | _TBD_ |
+| **Cloudflare Pages** | Live web dashboard (`frontend/` + native D1 Functions) | `[PENDING_CF_PAGES_URL]` |
+| **GitHub Pages** | Static showcase & metrics site (`site/`, zero secrets) | `[PENDING_GH_PAGES_URL]` |
 
 ---
 
-## System Architecture
+## Final Model Metrics *(paste after running Notebooks 01–03)*
 
-| Layer | Module | What's Included | Tools & Stack |
-|---|---|---|---|
-| **Core** | Data Pipeline & Shared Preprocessing | Chunked inspection, cleaning, identifier/zero-variance drops, train/val/test split, shared `src/preprocess.py` | Corrected CICIDS2017, Python, Pandas, NumPy |
-| **Core** | ML & Experiment Tracking | Model training, validation-set selection, single final test-set evaluation, MLflow logging | Random Forest, XGBoost *(LightGBM optional)*, MLflow, Google Colab |
-| **Core** | Explainability | Feature-level attributions saved alongside the best tree model | SHAP |
-| **Core** | Backend API & Local Storage | Local scoring/alert endpoints importing `src/preprocess.py`, shared `db/schema.sql`, automated tests | FastAPI, SQLite (local) |
-| **Core** | Local Dashboard & Replay | Alert view, severity labels, SHAP breakdown, CSV replay (`data/sample.csv`) | Streamlit (local) |
-| **Core** | AI Incident Reporting | Fixed-template incident summaries from structured alerts | Local Ollama |
-| **Deployment** | Online ML Engine | Always-online SHAP-only inference UI writing alerts over HTTPS port 443 | Hugging Face Spaces (**Gradio ZeroGPU**) |
-| **Deployment** | Online Database | Serverless SQLite DB reusing `db/schema.sql` with indexed alert queries | **Cloudflare D1** (Free tier) |
-| **Deployment** | Live Web Frontend | Interactive web dashboard querying D1 natively via Pages Functions | **Cloudflare Pages** + Pages Functions |
-| **Deployment** | Project Showcase & Live Tunnel | Static project/metrics site (zero secrets); optional local HTTPS tunnel for live Ollama viva demo | **GitHub Pages** (`site/`); Cloudflare Quick Tunnel (`cloudflared`) |
-| **Live Capture** | Network Capture | VM normal/scan traffic tests and flow extraction into the local API | Matching CICFlowMeter version, `pcap`-to-API script |
-| **Optional** | Extensions | Deep-learning benchmark, push alerts, attack categorization | 1D-CNN (Colab), Telegram, MITRE mapping, LightGBM (optional) |
+| Metric | Value |
+|---|---|
+| Dataset | Distrinet Corrected CICIDS2017 (`[PENDING_REAL_METRICS]` rows after dedup) |
+| Winning Model (selected on `val.csv`) | `[PENDING_REAL_METRICS]` (Random Forest / XGBoost) |
+| Test Binary Recall (`BENIGN` vs `ATTACK`) | `[PENDING_REAL_METRICS]` |
+| Test Binary Precision / F1 / FPR | `[PENDING_REAL_METRICS]` |
+| Test Multiclass Macro F1 / Weighted F1 | `[PENDING_REAL_METRICS]` |
+| Global Top SHAP Features | `[PENDING_REAL_METRICS]` |
 
 ---
 
-## Repository Structure
-
-```text
-CLOUD-IDS/
-├── AGENTS.md                  # Agent rules and phase-by-phase workflow
-├── README.md                  # Setup guide, architecture overview, and live links
-├── .gitignore                 # Ignores raw/processed data, models/*, secrets, local DBs
-├── .github/
-│   └── workflows/             # CI tests + GitHub Pages deploy for site/
-├── docs/
-│   ├── blueprint.md           # Master project blueprint and 12-week plan
-│   ├── demo_script.md         # Live demo walkthrough script (Phase 11)
-│   └── report_notes.md        # Methodology, metrics, and figures (Phase 11)
-├── db/
-│   └── schema.sql             # Shared SQLite / Cloudflare D1 schema + indexes
-├── data/
-│   ├── sample.csv             # Small tracked CSV for dashboard replay mode
-│   ├── raw/                   # Corrected CICIDS2017 CSVs (gitignored)
-│   └── processed/             # Cleaned train/val/test splits (gitignored)
-├── src/
-│   └── preprocess.py          # Shared preprocessing (notebooks, FastAPI, HF Space)
-├── notebooks/
-│   ├── 01_data_cleaning.ipynb # Chunked inspection, cleaning, train/val/test split
-│   ├── 02_ml_training.ipynb   # Random Forest, XGBoost (+ optional LightGBM), MLflow
-│   ├── 03_shap_analysis.ipynb # SHAP verification and saved explanation artifacts
-│   └── 04_cnn_benchmark.ipynb # Optional 1D-CNN benchmark (Colab)
-├── models/                    # Saved best tree model (gitignored by default)
-├── api/
-│   ├── main.py                # Local FastAPI endpoints importing src/preprocess.py
-│   ├── database.py            # Local SQLite / Cloudflare D1 REST API client
-│   └── reporter.py            # Local Ollama fixed-template incident report generator
-├── dashboard/
-│   └── app.py                 # Local Streamlit UI: alerts, severity, SHAP, CSV replay
-├── hf_space/
-│   ├── README.md              # HF Space YAML frontmatter (sdk: gradio, explicit python_version)
-│   ├── app.py                 # Gradio ZeroGPU demo (CPU inference, SHAP-only, D1 REST write)
-│   └── requirements.txt       # Slim dependencies for Hugging Face Space
-├── frontend/                  # Cloudflare Pages live web dashboard
-│   ├── index.html             # Alert dashboard UI (reads /api/alerts, links to HF Space)
-│   ├── functions/
-│   │   └── api/
-│   │       └── alerts.js      # Cloudflare Pages Function bound natively to D1
-│   └── wrangler.toml          # Cloudflare Pages + D1 binding config (IDs only, no secrets)
-├── site/                      # Static project showcase for GitHub Pages (zero secrets)
-├── capture/
-│   └── pcap_to_api.py         # Live pcap-to-flow API sender (matching CICFlowMeter version)
-├── extras/                    # Optional Telegram notifier and MITRE mapper
-├── tests/                     # Automated API and preprocessing tests
-└── requirements.txt           # Local Python dependencies
-```
-
----
-
-## Local Setup (Windows 11)
-
-> Placeholder — run commands will be expanded as each module is built in Phases 2–7.
+## Local Setup (Windows 11, 16 GB RAM)
 
 ```powershell
 # 1. Create and activate virtual environment
@@ -108,30 +47,101 @@ python -m venv .venv
 
 # 2. Install local dependencies
 pip install -r requirements.txt
+
+# 3. Optional: copy env template
+copy .env.example .env
+
+# 4. Run full offline test suite (no dataset, model, Ollama, or D1 required)
+pytest -v
 ```
 
-For an on-demand HTTPS URL during a local viva demo with Ollama (Phase 8):
+### Data & Training Workflow (Notebooks 01–04)
+1. Download the Distrinet corrected CICIDS2017 CSVs into `data/raw/`.
+2. Run [notebooks/01_data_cleaning.ipynb](notebooks/01_data_cleaning.ipynb) locally → generates `data/processed/{train,val,test}.csv`, `models/feature_schema.json`, and `data/sample.csv`.
+3. Upload `data/processed/{train,val,test}.csv` + `models/feature_schema.json` to Google Drive and run [notebooks/02_ml_training.ipynb](notebooks/02_ml_training.ipynb) in Colab (selects winning model strictly on `val.csv`).
+4. Run [notebooks/03_shap_analysis.ipynb](notebooks/03_shap_analysis.ipynb) **once** on `test.csv` → updates `models/model_metadata.json`, saves `models/shap_summary.json` and `docs/figures/*.png`.
+5. Optional: run [notebooks/04_cnn_benchmark.ipynb](notebooks/04_cnn_benchmark.ipynb) on `train.csv`/`val.csv` only to benchmark a PyTorch 1D-CNN against the winning tree model.
 
+### Running the Local Core Demo (FastAPI + Streamlit + Ollama)
 ```powershell
+# Terminal 1 — FastAPI backend (loads model & TreeExplainer once at startup)
+uvicorn api.main:app --reload
+
+# Terminal 2 — Local Streamlit dashboard & CSV replay
+streamlit run dashboard/app.py
+
+# Terminal 3 (optional) — Pull lightweight Ollama model for on-demand incident reports
+ollama pull llama3.2:3b
+
+# Optional temporary HTTPS demo link to the local viva stack
 cloudflared tunnel --url http://localhost:8501
+```
+
+### Live Packet Capture & Guaranteed Replay Fallback
+```powershell
+# Recommended: CICFlowMeter CSV exported by the matching CICFlowMeter version
+python capture/pcap_to_api.py --csv path\to\vm_flows.csv --source pcap
+
+# Optional external CICFlowMeter invocation (safe list-based shell=False execution)
+python capture/pcap_to_api.py --pcap path\to\vm.pcap --cicflowmeter-cmd "cicflowmeter -f {input} -c {output}/flows.csv" --source pcap
+
+# Optional live interface capture (requires scapy + Npcap + admin shell)
+python capture/pcap_to_api.py --live "Ethernet" --duration 15 --source live_capture
+
+# Guaranteed demo fallback
+python capture/pcap_to_api.py --csv data/sample.csv --source replay
+```
+
+### Deploying the Zero-Card Online Stack (Phase 8)
+```powershell
+# 1. Sync shared modules + model artifacts into hf_space/ (gitignored on GitHub)
+python hf_space/sync_shared.py
+
+# 2. Push hf_space/ to your Hugging Face Space (set CF_ACCOUNT_ID, CF_D1_DATABASE_ID, CF_API_TOKEN in Space Secrets)
+# 3. Create Cloudflare D1 DB, apply db/schema.sql, replace database_id in frontend/wrangler.toml, deploy frontend/ to Cloudflare Pages
+# 4. Enable GitHub Pages (Source: GitHub Actions) for .github/workflows/pages.yml
 ```
 
 ---
 
-## Phase-by-Phase Build Flow
+## Repository Structure
 
-| Phase | Focus | Build | You Do | Exit Check (Move On When...) |
-|---|---|---|---|---|
-| **1** | Setup | Folders, `README.md`, `.gitignore`, `AGENTS.md`, `db/schema.sql` stub | First commit; verify HF account (>30 days, verified email) | Clean `git status`, pushed to `CLOUD-IDS` |
-| **2** | Data | `01_data_cleaning.ipynb`, `src/preprocess.py`, `data/sample.csv` | Download corrected CICIDS2017, check class counts | Clean train/val/test splits + `data/sample.csv` ready |
-| **3** | ML | `02_ml_training.ipynb` (RF, XGBoost, MLflow) | Run in Colab, compare validation recall & F1 | Best model selected on validation set |
-| **4** | Explainability | `03_shap_analysis.ipynb`, saved model, single test-set eval | Sanity-check SHAP reasons against attack types | Final test metrics recorded & model saved |
-| **5** | API | FastAPI (`src/preprocess.py`), local SQLite (`db/schema.sql`), tests | Send test records, run `pytest` | All API & preprocessing tests pass |
-| **6** | Local UI | Streamlit dashboard, `data/sample.csv` replay, severity labels | Run end-to-end local replay demo | Alerts + SHAP render cleanly in browser |
-| **7** | AI Report | Local Ollama fixed-template reporter | Verify generated reports against raw alerts | **Core milestone complete** (full local viva demo works) |
-| **8** | Online Stack | `hf_space/` (Gradio + D1 REST), `frontend/` (CF Pages + D1), `site/` (GH Pages) | Create D1 DB, apply `db/schema.sql`, set HF secrets, deploy | All 3 live URLs work & alert written from HF appears on CF Pages |
-| **9** | Live Capture | `capture/pcap_to_api.py` (matching CICFlowMeter version) | Test normal & scan traffic from VM | Live flow hits API and logs an alert |
-| **10** | Extras *(Optional)* | 1D-CNN notebook, Telegram alerts, MITRE mapping | Re-test core after each addition | Core + online demo still pass untouched |
-| **11** | Finish | Final `README.md`, `demo_script.md`, `site/` metrics update | Project report, backup video, two rehearsals | Ready for submission and viva |
+```text
+CLOUD-IDS/
+├── AGENTS.md                  # Engineering rules & phase workflow
+├── README.md                  # Setup guide, architecture, and live links
+├── .env.example               # Local & optional integration env placeholders (no secrets)
+├── .github/workflows/         # CI pytest + GitHub Pages deploy for site/
+├── db/schema.sql              # Shared SQLite / Cloudflare D1 schema + indexes
+├── docs/                      # Blueprint, demo script, and report notes
+├── src/
+│   ├── preprocess.py          # Shared cleaning, median imputation & feature ordering
+│   ├── explain.py             # Shared CPU-safe SHAP TreeExplainer helper
+│   └── mitre.py               # Static MITRE ATT&CK technique lookup
+├── api/
+│   ├── main.py                # Local FastAPI scoring, alerts & report endpoints
+│   ├── database.py            # Thread-safe SQLite layer reusing db/schema.sql
+│   ├── severity.py            # Shared severity tier classifier
+│   ├── reporter.py            # Local Ollama fixed-template reporter + grounding checks
+│   ├── d1_client.py           # Parameterized Cloudflare D1 HTTPS REST client
+│   └── notifier.py            # Optional Telegram notifier (HIGH/CRITICAL only)
+├── dashboard/                 # Local Streamlit UI + httpx API client + CSV replay
+├── hf_space/                  # Standalone Gradio ZeroGPU Space (CPU SHAP-only + D1 REST)
+├── frontend/                  # Cloudflare Pages dashboard + native D1 Functions
+├── site/                      # Static GitHub Pages academic showcase (zero secrets)
+├── capture/                   # PCAP / live / CICFlowMeter CSV-to-API pipeline
+├── notebooks/                 # 01 clean, 02 ML, 03 SHAP/test eval, 04 optional 1D-CNN
+└── tests/                     # Offline automated pytest suite
+```
 
-**Loop for every phase:** `plan → approve → build → run exit check → commit & push → immediately start next phase.`
+---
+
+## Optional Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `IDS_API_URL` | `http://127.0.0.1:8000` | FastAPI URL used by Streamlit & capture CLI |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local Ollama endpoint |
+| `OLLAMA_MODEL` | `llama3.2:3b` | Local Ollama model (16 GB RAM friendly) |
+| `CF_ACCOUNT_ID` / `CF_D1_DATABASE_ID` / `CF_API_TOKEN` | _(unset)_ | Cloudflare D1 REST write secrets (HF Space Secrets) |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | _(unset)_ | Optional Telegram alerts for `HIGH`/`CRITICAL` |
