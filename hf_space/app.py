@@ -20,6 +20,21 @@ import joblib
 import numpy as np
 import pandas as pd
 
+try:
+    import spaces  # type: ignore[import-not-found]
+except ImportError:
+    spaces = None
+
+if spaces is not None:
+    @spaces.GPU(duration=1)
+    def _zerogpu_health_probe() -> str:
+        """Minimal ZeroGPU-decorated function required at startup on HF ZeroGPU Spaces.
+
+        Real XGBoost and SHAP inference intentionally stays OUTSIDE @spaces.GPU
+        so CPU inference never consumes the free 5-minute/day GPU quota.
+        """
+        return "cpu-inference-active"
+
 APP_DIR = Path(__file__).resolve().parent
 REPO_ROOT = APP_DIR.parent
 
@@ -231,5 +246,7 @@ def build_interface() -> gr.Blocks:
     return demo
 
 
+demo = build_interface()
+
 if __name__ == "__main__":
-    build_interface().launch()
+    demo.launch()
