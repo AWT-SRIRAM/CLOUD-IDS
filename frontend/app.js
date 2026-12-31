@@ -1,7 +1,66 @@
-// CLOUD-IDS Cloudflare Pages Dashboard Client
-// Uses textContent / createElement exclusively so alert data is never rendered as raw HTML (XSS-safe).
+// CLOUD-IDS Live Alert Dashboard (Cloudflare Workers + D1)
+// Strictly XSS-safe DOM rendering (createElement / textContent only — zero innerHTML).
 
 const SEVERITY_CLASSES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]);
+const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"];
+const PAGE_SIZE = 25;
+
+const MITRE_RULES = [
+  ["heartbleed", { id: "T1552", tactic: "Credential Access", url: "https://attack.mitre.org/techniques/T1552/" }],
+  ["sql injection", { id: "T1190", tactic: "Initial Access", url: "https://attack.mitre.org/techniques/T1190/" }],
+  ["web attack", { id: "T1190", tactic: "Initial Access", url: "https://attack.mitre.org/techniques/T1190/" }],
+  ["xss", { id: "T1190", tactic: "Initial Access", url: "https://attack.mitre.org/techniques/T1190/" }],
+  ["ddos", { id: "T1498", tactic: "Impact", url: "https://attack.mitre.org/techniques/T1498/" }],
+  ["dos", { id: "T1498", tactic: "Impact", url: "https://attack.mitre.org/techniques/T1498/" }],
+  ["portscan", { id: "T1046", tactic: "Discovery", url: "https://attack.mitre.org/techniques/T1046/" }],
+  ["brute force", { id: "T1110", tactic: "Credential Access", url: "https://attack.mitre.org/techniques/T1110/" }],
+  ["patator", { id: "T1110", tactic: "Credential Access", url: "https://attack.mitre.org/techniques/T1110/" }],
+  ["bot", { id: "T1071", tactic: "Command and Control", url: "https://attack.mitre.org/techniques/T1071/" }],
+  ["infiltration", { id: "T1021", tactic: "Lateral Movement", url: "https://attack.mitre.org/techniques/T1021/" }],
+];
+
+const state = {
+  offset: 0,
+  lastBatchCount: 0,
+  selectedId: null,
+  loadedAlerts: [],
+  totalAlerts: 0,
+};
+
+function mapMitre(label) {
+  const lower = String(label || "").toLowerCase();
+  if (!lower || lower === "benign") return null;
+  for (const [kw, info] of MITRE_RULES) {
+    if (lower.includes(kw)) return info;
+  }
+  return null;
+}
+
+function setTheme(theme) {
+  const valid = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", valid);
+  const label = document.getElementById("theme-label");
+  if (label) {
+    label.textContent = valid === "dark" ? "Light" : "Dark";
+  }
+  try {
+    localStorage.setItem("cloud-ids-theme", valid);
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute("data-theme") || "light";
+  setTheme(current === "dark" ? "light" : "dark");
+}
+
+function setLiveStatus(ok, text) {
+  const pill = document.getElementById("live-pill");
+  const label = document.getElementById("live-pill-text");
+  pill.className = `live-pill ${ok === true ? "live-ok" : ok === false ? "live-err" : ""}`;
+  label.textContent = text;
+}
 
 function showBanner(msg) {
   const banner = document.getElementById("status-banner");
@@ -27,24 +86,98 @@ function formatPct(value) {
   return Number.isFinite(num) ? `${(num * 100).toFixed(2)}%` : "—";
 }
 
+function formatNumber(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value ?? "—");
+  if (Math.abs(num) >= 1000) return num.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  if (Math.abs(num) < 1 && num !== 0) return num.toFixed(4);
+  return num.toFixed(2).replace(/\.00$/, "");
+}
+
+function renderDistribution(containerId, entries, total, useSeverityColors) {
+  const el = document.getElementById(containerId);
+  el.textContent = "";
+  if (!entries.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted small";
+    empty.textContent = "No alerts recorded yet.";
+    el.appendChild(empty);
+    return;
+  }
+  const denom = Math.max(total, ...entries.map(([, c]) => c), 1);
+  for (const [label, count] of entries) {
+    const row = document.createElement("div");
+    row.className = "dist-row";
+
+    const name = document.createElement("span");
+    name.className = "dist-label";
+    name.textContent = label;
+    name.title = label;
+
+    const track = document.createElement("div");
+    track.className = "dist-track";
+    const fill = document.createElement("div");
+    fill.className = `dist-fill ${useSeverityColors && SEVERITY_CLASSES.has(label) ? `sev-bar-${label}` : ""}`;
+    fill.style.width = `${Math.max(2, (count / denom) * 100).toFixed(1)}%`;
+    track.appendChild(fill);
+
+    const cnt = document.createElement("span");
+    cnt.className = "dist-count";
+    const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+    cnt.textContent = `${count.toLocaleString()} (${pct}%)`;
+
+    row.append(name, track, cnt);
+    el.appendChild(row);
+  }
+}
+
+function makeMetaChip(labelText, valueText) {
+  const chip = document.createElement("div");
+  chip.className = "meta-chip";
+  const lbl = document.createElement("span");
+  lbl.textContent = labelText;
+  const val = document.createElement("strong");
+  val.textContent = valueText;
+  chip.append(lbl, val);
+  return chip;
+}
+
 function renderDetail(alert) {
+  state.selectedId = alert.id;
   const panel = document.getElementById("detail-panel");
   const title = document.getElementById("detail-title");
   const badge = document.getElementById("detail-badge");
-  const meta = document.getElementById("detail-meta");
+  const mitreEl = document.getElementById("detail-mitre");
+  const metaGrid = document.getElementById("detail-meta-grid");
   const shapList = document.getElementById("shap-list");
 
   title.textContent = `Alert #${alert.id} — ${alert.predicted_label}`;
   const cleanSev = String(alert.severity || "INFO").toUpperCase();
   badge.className = `badge sev-${SEVERITY_CLASSES.has(cleanSev) ? cleanSev : "INFO"}`;
   badge.textContent = cleanSev;
-  meta.textContent = `Confidence: ${formatPct(alert.confidence)} | Source: ${alert.source} | Time: ${alert.created_at}`;
+
+  const mitre = mapMitre(alert.predicted_label);
+  if (mitre) {
+    mitreEl.textContent = `MITRE ${mitre.id} · ${mitre.tactic}`;
+    mitreEl.classList.remove("hidden");
+  } else {
+    mitreEl.textContent = "";
+    mitreEl.classList.add("hidden");
+  }
+
+  metaGrid.textContent = "";
+  metaGrid.append(
+    makeMetaChip("Confidence", formatPct(alert.confidence)),
+    makeMetaChip("Source", String(alert.source || "—")),
+    makeMetaChip("Recorded (UTC)", String(alert.created_at || "—")),
+    makeMetaChip("Model Output", String(alert.predicted_label || "—"))
+  );
 
   shapList.textContent = "";
   const items = Array.isArray(alert.shap) ? alert.shap : [];
   if (items.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "muted";
+    empty.className = "muted small";
     empty.textContent = "No SHAP feature attributions attached to this alert.";
     shapList.appendChild(empty);
   } else {
@@ -53,8 +186,14 @@ function renderDetail(alert) {
       const row = document.createElement("div");
       row.className = "shap-row";
 
-      const name = document.createElement("span");
-      name.textContent = `${item.feature} (${item.value})`;
+      const featBox = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "shap-feat-name";
+      name.textContent = String(item.feature || "unknown");
+      const valLine = document.createElement("div");
+      valLine.className = "shap-feat-val";
+      valLine.textContent = `Flow value: ${formatNumber(item.value)}`;
+      featBox.append(name, valLine);
 
       const barWrap = document.createElement("div");
       barWrap.className = "shap-bar-wrap";
@@ -66,16 +205,102 @@ function renderDetail(alert) {
       bar.style.width = `${pct.toFixed(1)}%`;
       barWrap.appendChild(bar);
 
-      const val = document.createElement("span");
-      val.className = "muted";
-      val.textContent = `${Number(item.shap_value || 0).toFixed(4)} (${isRiskUp ? "increases risk" : "decreases risk"})`;
+      const score = document.createElement("div");
+      score.className = "shap-score";
+      const sv = Number(item.shap_value || 0);
+      const sign = sv >= 0 ? "+" : "";
+      score.textContent = `${sign}${sv.toFixed(4)} · ${isRiskUp ? "increases risk" : "decreases risk"}`;
 
-      row.append(name, barWrap, val);
+      row.append(featBox, barWrap, score);
       shapList.appendChild(row);
     }
   }
 
   panel.classList.remove("hidden");
+  renderTableRows();
+}
+
+function renderTableRows() {
+  const query = document.getElementById("search-input").value.trim().toLowerCase();
+  const filtered = query
+    ? state.loadedAlerts.filter((a) => {
+        const hay = `${a.id} ${a.predicted_label} ${a.severity} ${a.source} ${a.created_at}`.toLowerCase();
+        return hay.includes(query);
+      })
+    : state.loadedAlerts;
+
+  const tbody = document.getElementById("alerts-tbody");
+  tbody.textContent = "";
+
+  if (filtered.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.className = "muted empty-cell";
+    td.textContent = query
+      ? "No alerts on this page match your search."
+      : "No alerts found matching the selected severity filter.";
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for (const alert of filtered) {
+    const tr = document.createElement("tr");
+    if (alert.id === state.selectedId) {
+      tr.classList.add("row-selected");
+    }
+    tr.addEventListener("click", () => renderDetail(alert));
+
+    const tdId = document.createElement("td");
+    tdId.className = "mono";
+    tdId.textContent = `#${alert.id}`;
+
+    const tdTime = document.createElement("td");
+    tdTime.className = "mono muted";
+    tdTime.textContent = String(alert.created_at || "—");
+
+    const tdSev = document.createElement("td");
+    tdSev.appendChild(makeBadge(alert.severity));
+
+    const tdLabel = document.createElement("td");
+    tdLabel.className = "label-strong";
+    tdLabel.textContent = String(alert.predicted_label || "—");
+
+    const tdConf = document.createElement("td");
+    const confWrap = document.createElement("div");
+    confWrap.className = "conf-cell";
+    const mini = document.createElement("div");
+    mini.className = "conf-mini";
+    const fill = document.createElement("div");
+    fill.className = "conf-mini-fill";
+    const pctNum = Math.max(0, Math.min(100, Number(alert.confidence || 0) * 100));
+    fill.style.width = `${pctNum.toFixed(1)}%`;
+    mini.appendChild(fill);
+    const pctText = document.createElement("span");
+    pctText.textContent = formatPct(alert.confidence);
+    confWrap.append(mini, pctText);
+    tdConf.appendChild(confWrap);
+
+    const tdSrc = document.createElement("td");
+    tdSrc.className = "muted small";
+    tdSrc.textContent = String(alert.source || "—");
+
+    tr.append(tdId, tdTime, tdSev, tdLabel, tdConf, tdSrc);
+    tbody.appendChild(tr);
+  }
+}
+
+function updatePager() {
+  const prevBtn = document.getElementById("prev-page");
+  const nextBtn = document.getElementById("next-page");
+  const info = document.getElementById("pager-info");
+
+  const start = state.loadedAlerts.length > 0 ? state.offset + 1 : 0;
+  const end = state.offset + state.loadedAlerts.length;
+  info.textContent = `Showing ${start}–${end} (page size ${PAGE_SIZE})`;
+  prevBtn.disabled = state.offset <= 0;
+  nextBtn.disabled = state.lastBatchCount < PAGE_SIZE;
 }
 
 async function loadStats() {
@@ -84,21 +309,38 @@ async function loadStats() {
   const stats = await resp.json();
   const bySev = stats.by_severity || {};
   const byLbl = stats.by_label || {};
-  const topLabel = Object.keys(byLbl)[0] || "—";
+  const total = Number(stats.total_alerts || 0);
+  state.totalAlerts = total;
 
-  document.getElementById("kpi-total").textContent = String(stats.total_alerts ?? 0);
-  document.getElementById("kpi-crit-high").textContent = String(
+  const topEntry = Object.entries(byLbl)[0];
+  document.getElementById("kpi-total").textContent = total.toLocaleString();
+  document.getElementById("kpi-crit-high").textContent = (
     Number(bySev.CRITICAL || 0) + Number(bySev.HIGH || 0)
-  );
-  document.getElementById("kpi-med-low").textContent = String(
+  ).toLocaleString();
+  document.getElementById("kpi-crit-hint").textContent = `${Number(bySev.CRITICAL || 0)} critical · ${Number(bySev.HIGH || 0)} high`;
+  document.getElementById("kpi-med-low").textContent = (
     Number(bySev.MEDIUM || 0) + Number(bySev.LOW || 0)
-  );
-  document.getElementById("kpi-top-label").textContent = topLabel;
+  ).toLocaleString();
+  document.getElementById("kpi-top-label").textContent = topEntry ? topEntry[0] : "—";
+  document.getElementById("kpi-top-hint").textContent = topEntry ? `${topEntry[1]} alert(s)` : "No attacks yet";
+
+  const sevEntries = SEVERITY_ORDER
+    .filter((k) => Number(bySev[k] || 0) > 0)
+    .map((k) => [k, Number(bySev[k] || 0)]);
+  renderDistribution("severity-chart", sevEntries, total, true);
+
+  const lblEntries = Object.entries(byLbl)
+    .slice(0, 6)
+    .map(([k, v]) => [k, Number(v || 0)]);
+  renderDistribution("label-chart", lblEntries, total, false);
 }
 
 async function loadAlerts() {
   const severity = document.getElementById("severity-select").value;
-  const params = new URLSearchParams({ limit: "100", offset: "0" });
+  const params = new URLSearchParams({
+    limit: String(PAGE_SIZE),
+    offset: String(state.offset),
+  });
   if (severity && severity !== "ALL") {
     params.set("severity", severity);
   }
@@ -106,54 +348,51 @@ async function loadAlerts() {
   if (!resp.ok) throw new Error(`/api/alerts returned HTTP ${resp.status}`);
   const data = await resp.json();
   const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+  state.loadedAlerts = alerts;
+  state.lastBatchCount = alerts.length;
 
-  const tbody = document.getElementById("alerts-tbody");
-  tbody.textContent = "";
+  renderTableRows();
+  updatePager();
 
-  if (alerts.length === 0) {
-    const tr = document.createElement("tr");
-    const td = document.createElement("td");
-    td.colSpan = 6;
-    td.className = "muted";
-    td.textContent = "No alerts found matching the current filter.";
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-    return;
-  }
-
-  for (const alert of alerts) {
-    const tr = document.createElement("tr");
-    tr.addEventListener("click", () => renderDetail(alert));
-
-    const tdId = document.createElement("td");
-    tdId.textContent = String(alert.id);
-    const tdTime = document.createElement("td");
-    tdTime.textContent = String(alert.created_at || "");
-    const tdSev = document.createElement("td");
-    tdSev.appendChild(makeBadge(alert.severity));
-    const tdLabel = document.createElement("td");
-    tdLabel.textContent = String(alert.predicted_label || "");
-    const tdConf = document.createElement("td");
-    tdConf.textContent = formatPct(alert.confidence);
-    const tdSrc = document.createElement("td");
-    tdSrc.textContent = String(alert.source || "");
-
-    tr.append(tdId, tdTime, tdSev, tdLabel, tdConf, tdSrc);
-    tbody.appendChild(tr);
+  // Auto-select the first alert on initial load so evaluators immediately see SHAP evidence.
+  if (state.selectedId === null && alerts.length > 0) {
+    renderDetail(alerts[0]);
   }
 }
 
 async function refreshAll() {
   showBanner("");
+  setLiveStatus(null, "Syncing…");
   try {
     await Promise.all([loadStats(), loadAlerts()]);
+    setLiveStatus(true, "Live · D1");
+    document.getElementById("last-updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
   } catch (err) {
+    setLiveStatus(false, "Offline");
     showBanner(`Could not load live D1 data: ${err.message}`);
   }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  const initialTheme = document.documentElement.getAttribute("data-theme") || "light";
+  setTheme(initialTheme);
+
+  document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
   document.getElementById("refresh-btn").addEventListener("click", refreshAll);
-  document.getElementById("severity-select").addEventListener("change", loadAlerts);
+  document.getElementById("search-input").addEventListener("input", renderTableRows);
+  document.getElementById("severity-select").addEventListener("change", () => {
+    state.offset = 0;
+    state.selectedId = null;
+    loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));
+  });
+  document.getElementById("prev-page").addEventListener("click", () => {
+    state.offset = Math.max(0, state.offset - PAGE_SIZE);
+    loadAlerts().catch((err) => showBanner(`Failed to load page: ${err.message}`));
+  });
+  document.getElementById("next-page").addEventListener("click", () => {
+    state.offset += PAGE_SIZE;
+    loadAlerts().catch((err) => showBanner(`Failed to load page: ${err.message}`));
+  });
+
   refreshAll();
 });

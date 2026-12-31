@@ -1,60 +1,176 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CLOUD-IDS — Live Alert Dashboard</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("cloud-ids-theme");
+        var preferred = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", saved === "dark" || saved === "light" ? saved : preferred);
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <h1>CLOUD-IDS Live Alert Dashboard</h1>
-      <p class="subtitle">Cloudflare Workers + Native D1 Binding (zero credentials in browser)</p>
-    </div>
-    <div class="topbar-actions">
-      <a class="btn btn-secondary" href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">
-        Open HF Space Scorer
-      </a>
-      <button id="refresh-btn" class="btn btn-primary" type="button">Refresh</button>
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>CLOUD-IDS</h1>
+            <span id="live-pill" class="live-pill live-connecting">
+              <span class="live-dot"></span>
+              <span id="live-pill-text">Connecting</span>
+            </span>
+          </div>
+          <p class="subtitle">Live Alert Dashboard · Cloudflare Workers &amp; D1</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="btn btn-icon" type="button" aria-label="Toggle color theme" title="Switch light / dark theme">
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/>
+            <line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <span id="theme-label">Dark</span>
+        </button>
+        <a class="btn btn-secondary" href="https://awt-sriram.github.io/CLOUD-IDS/" target="_blank" rel="noopener noreferrer">
+          Showcase
+        </a>
+        <a class="btn btn-secondary" href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">
+          Score Flows (HF)
+        </a>
+        <button id="refresh-btn" class="btn btn-primary" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"/>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+          <span>Refresh</span>
+        </button>
+      </div>
     </div>
   </header>
 
   <main class="container">
-    <section id="status-banner" class="banner hidden" role="status"></section>
+    <section id="status-banner" class="banner hidden" role="alert"></section>
 
     <section class="kpi-grid" aria-label="Alert summary">
-      <article class="kpi-card">
-        <span class="kpi-label">Total Alerts</span>
-        <strong id="kpi-total" class="kpi-value">—</strong>
+      <article class="kpi-card kpi-accent-blue">
+        <span class="kpi-label">Total Flagged Alerts</span>
+        <strong id="kpi-total" class="kpi-value tabular">—</strong>
+        <span class="kpi-hint">Stored in Cloudflare D1</span>
       </article>
-      <article class="kpi-card">
+      <article class="kpi-card kpi-accent-red">
         <span class="kpi-label">Critical / High</span>
-        <strong id="kpi-crit-high" class="kpi-value kpi-danger">—</strong>
+        <strong id="kpi-crit-high" class="kpi-value kpi-danger tabular">—</strong>
+        <span id="kpi-crit-hint" class="kpi-hint">Immediate triage priority</span>
       </article>
-      <article class="kpi-card">
+      <article class="kpi-card kpi-accent-amber">
         <span class="kpi-label">Medium / Low</span>
-        <strong id="kpi-med-low" class="kpi-value kpi-warn">—</strong>
+        <strong id="kpi-med-low" class="kpi-value kpi-warn tabular">—</strong>
+        <span class="kpi-hint">Monitoring &amp; verification</span>
       </article>
-      <article class="kpi-card">
+      <article class="kpi-card kpi-accent-indigo">
         <span class="kpi-label">Top Attack Family</span>
-        <strong id="kpi-top-label" class="kpi-value">—</strong>
+        <strong id="kpi-top-label" class="kpi-value kpi-value-sm">—</strong>
+        <span id="kpi-top-hint" class="kpi-hint">Highest alert volume</span>
       </article>
+    </section>
+
+    <section class="charts-grid" aria-label="Alert distribution">
+      <article class="panel chart-panel">
+        <div class="panel-header compact">
+          <h2>Severity Breakdown</h2>
+          <span class="muted small">All stored alerts</span>
+        </div>
+        <div id="severity-chart" class="dist-list">
+          <p class="muted small">Loading distribution…</p>
+        </div>
+      </article>
+
+      <article class="panel chart-panel">
+        <div class="panel-header compact">
+          <h2>Top Attack Families</h2>
+          <span class="muted small">Top 6 classes</span>
+        </div>
+        <div id="label-chart" class="dist-list">
+          <p class="muted small">Loading distribution…</p>
+        </div>
+      </article>
+    </section>
+
+    <section id="detail-panel" class="panel detail-panel hidden" aria-live="polite">
+      <div class="panel-header">
+        <div>
+          <span class="detail-eyebrow">Selected Alert Inspector</span>
+          <h2 id="detail-title">Alert Detail</h2>
+        </div>
+        <div class="detail-badges">
+          <span id="detail-mitre" class="mitre-pill hidden"></span>
+          <span id="detail-badge" class="badge"></span>
+        </div>
+      </div>
+
+      <div id="detail-meta-grid" class="detail-meta-grid"></div>
+
+      <div class="shap-header">
+        <h3>Top SHAP Feature Attributions</h3>
+        <div class="shap-legend">
+          <span class="legend-item"><span class="legend-dot up"></span>Increases risk</span>
+          <span class="legend-item"><span class="legend-dot down"></span>Decreases risk</span>
+        </div>
+      </div>
+      <div id="shap-list" class="shap-list"></div>
     </section>
 
     <section class="panel">
       <div class="panel-header">
-        <h2>Flagged Alerts</h2>
-        <div class="filters">
-          <label for="severity-select">Severity</label>
-          <select id="severity-select">
-            <option value="ALL">ALL</option>
-            <option value="CRITICAL">CRITICAL</option>
-            <option value="HIGH">HIGH</option>
-            <option value="MEDIUM">MEDIUM</option>
-            <option value="LOW">LOW</option>
-            <option value="INFO">INFO</option>
-          </select>
+        <div>
+          <h2>Flagged Alerts</h2>
+          <p id="alerts-caption" class="muted small">Click any row to inspect SHAP attributions and MITRE mapping.</p>
+        </div>
+        <div class="controls-row">
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input id="search-input" type="search" placeholder="Search label, ID, source…" autocomplete="off" />
+          </div>
+          <div class="filters">
+            <label for="severity-select" class="sr-only">Filter severity</label>
+            <select id="severity-select">
+              <option value="ALL">All severities</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+              <option value="INFO">INFO</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -63,7 +179,7 @@
           <thead>
             <tr>
               <th>ID</th>
-              <th>Timestamp</th>
+              <th>Timestamp (UTC)</th>
               <th>Severity</th>
               <th>Predicted Label</th>
               <th>Confidence</th>
@@ -71,22 +187,27 @@
             </tr>
           </thead>
           <tbody id="alerts-tbody">
-            <tr><td colspan="6" class="muted">Loading alerts...</td></tr>
+            <tr><td colspan="6" class="muted empty-cell">Loading alerts from Cloudflare D1…</td></tr>
           </tbody>
         </table>
       </div>
-    </section>
 
-    <section id="detail-panel" class="panel hidden">
-      <div class="panel-header">
-        <h2 id="detail-title">Alert Detail</h2>
-        <span id="detail-badge" class="badge"></span>
+      <div class="pager">
+        <span id="pager-info" class="muted small tabular">—</span>
+        <div class="pager-actions">
+          <button id="prev-page" class="btn btn-secondary btn-sm" type="button" disabled>Previous</button>
+          <button id="next-page" class="btn btn-secondary btn-sm" type="button" disabled>Next</button>
+        </div>
       </div>
-      <p id="detail-meta" class="muted"></p>
-      <h3>Top SHAP Feature Attributions</h3>
-      <div id="shap-list" class="shap-list"></div>
     </section>
   </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span><strong>CLOUD-IDS</strong> · Zero credentials in browser (native D1 binding)</span>
+      <span id="last-updated" class="muted small tabular">Waiting for sync…</span>
+    </div>
+  </footer>
 
   <script src="./app.js" defer></script>
 </body>

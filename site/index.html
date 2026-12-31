@@ -1,82 +1,243 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CLOUD-IDS — ML Cloud Intrusion Detection System</title>
+  <title>CLOUD-IDS — Explainable ML Cloud Intrusion Detection</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("cloud-ids-theme");
+        var preferred = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", saved === "dark" || saved === "light" ? saved : preferred);
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="hero">
-    <div class="container">
-      <p class="eyebrow">Academic Showcase • Zero-Card Online Stack</p>
-      <h1>CLOUD-IDS</h1>
-      <p class="lead">
-        Machine Learning-Based Cloud Intrusion Detection System with SHAP Explainability,
-        MITRE ATT&amp;CK Mapping, and Grounded Local Ollama Incident Reporting.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">
-          GitHub Repository
-        </a>
-        <a class="btn btn-secondary" href="#links">Live Demo Links</a>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <span class="brand-name">CLOUD-IDS</span>
       </div>
+      <nav class="nav-actions">
+        <a href="#architecture" class="nav-link">Architecture</a>
+        <a href="#metrics" class="nav-link">Metrics</a>
+        <a href="#figures" class="nav-link">Plots</a>
+        <button id="theme-toggle" class="btn btn-icon" type="button" aria-label="Toggle color theme">
+          <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/>
+            <line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <span id="theme-label">Dark</span>
+        </button>
+      </nav>
     </div>
   </header>
 
-  <main class="container">
-    <section class="card">
-      <h2>System Architecture</h2>
-      <div class="arch-flow">
-        <span>Hugging Face Space (Gradio + SHAP on CPU)</span>
-        <span class="arrow">──HTTPS 443──▶</span>
-        <span>Cloudflare D1 (SQLite)</span>
-        <span class="arrow">◀──Native Binding──</span>
-        <span>Cloudflare Pages Dashboard</span>
+  <section class="hero">
+    <div class="container">
+      <p class="eyebrow">Academic Showcase · Zero-Card Cloud Stack</p>
+      <h1>Explainable ML-Based Cloud Intrusion Detection</h1>
+      <p class="lead">
+        End-to-end network intrusion detection trained on <strong>2.10M</strong> Distrinet corrected CICIDS2017 flows,
+        explained per alert with <strong>SHAP</strong> and <strong>MITRE ATT&amp;CK</strong>, and paired with grounded
+        local <strong>Ollama</strong> incident reporting.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://cloud-ids.tgbsri2006.workers.dev/" target="_blank" rel="noopener noreferrer">
+          Open Live Alert Dashboard
+        </a>
+        <a class="btn btn-secondary" href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">
+          Score Traffic on HF Space
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">
+          GitHub Repository
+        </a>
       </div>
-      <p class="muted">
-        Local viva stack runs <strong>FastAPI + SQLite + Streamlit + local Ollama</strong>
-        sharing the exact same <code>src/preprocess.py</code>, <code>src/explain.py</code>,
-        <code>src/mitre.py</code>, and <code>db/schema.sql</code> schema.
-        Optional live packet capture feeds flows via <code>capture/pcap_to_api.py</code>
-        with <code>data/sample.csv</code> replay as the guaranteed fallback.
+    </div>
+  </section>
+
+  <main class="container">
+    <section id="architecture" class="card">
+      <div class="section-head">
+        <h2>Live Decoupled Architecture</h2>
+        <span class="tag">Zero Secrets in Browser</span>
+      </div>
+      <div class="arch-grid">
+        <div class="arch-node">
+          <span class="arch-step">01 · Detect &amp; Explain</span>
+          <strong>Hugging Face Space</strong>
+          <p>Python XGBoost + CPU SHAP inference (outside ZeroGPU quota). Writes attacks over HTTPS 443.</p>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="arch-node">
+          <span class="arch-step">02 · Persist</span>
+          <strong>Cloudflare D1</strong>
+          <p>Serverless SQLite reusing <code>db/schema.sql</code> with indexed <code>created_at</code> and <code>severity</code> columns.</p>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="arch-node">
+          <span class="arch-step">03 · Serve Securely</span>
+          <strong>Cloudflare Workers</strong>
+          <p>Native <code>env.DB</code> binding powers <code>/api/alerts</code> and <code>/api/stats</code> with parameterized SQL.</p>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="arch-node">
+          <span class="arch-step">04 · Monitor</span>
+          <strong>SOC Web Dashboard</strong>
+          <p>XSS-safe live dashboard with KPIs, severity filters, SHAP bars, and Light/Dark mode.</p>
+        </div>
+      </div>
+      <p class="muted small note">
+        Local viva stack runs <strong>FastAPI + SQLite + Streamlit + local Ollama</strong> sharing the exact same
+        <code>src/preprocess.py</code>, <code>src/explain.py</code>, <code>src/mitre.py</code>, and <code>db/schema.sql</code>.
       </p>
     </section>
 
-    <section class="card">
-      <h2>Model Metrics <em>(single final test-set evaluation on 314,651 unseen flows)</em></h2>
+    <section id="metrics" class="card">
+      <div class="section-head">
+        <h2>Final Test-Set Results</h2>
+        <span class="tag">314,651 unseen flows · single final run</span>
+      </div>
       <div class="metrics-grid">
-        <div class="metric"><span>Dataset</span><strong>Distrinet CICIDS2017 (2.10M)</strong></div>
-        <div class="metric"><span>Winning Model</span><strong>XGBoost (4.35 MB)</strong></div>
-        <div class="metric"><span>Test Binary Recall</span><strong>99.99% (8 FN)</strong></div>
-        <div class="metric"><span>Test Binary F1</span><strong>98.41%</strong></div>
-        <div class="metric"><span>Test Macro F1</span><strong>85.90% (25 classes)</strong></div>
-        <div class="metric"><span>Test FPR</span><strong>0.86%</strong></div>
+        <div class="metric metric-blue"><span>Winning Model</span><strong>XGBoost (4.35 MB)</strong><small>25 classes · 77 features</small></div>
+        <div class="metric metric-green"><span>Test Binary Recall</span><strong>99.99%</strong><small>66,460 / 66,468 caught (8 FN)</small></div>
+        <div class="metric metric-blue"><span>Test Binary F1</span><strong>98.41%</strong><small>Precision: 96.89%</small></div>
+        <div class="metric metric-indigo"><span>ROC-AUC / PR-AUC</span><strong>99.97% / 99.88%</strong><small>Strong threshold separation</small></div>
+        <div class="metric metric-amber"><span>Multiclass Macro F1</span><strong>85.90%</strong><small>Weighted F1: 99.32%</small></div>
+        <div class="metric metric-green"><span>False Positive Rate</span><strong>0.86%</strong><small>TN: 246,049 · FP: 2,134</small></div>
+      </div>
+
+      <h3 class="subhead">Validation Set Benchmark Comparison</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Val Binary Recall</th>
+              <th>Val Binary Precision</th>
+              <th>Val Binary F1</th>
+              <th>Val Macro F1</th>
+              <th>Train Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="winner-row">
+              <td><strong>XGBoost</strong> <span class="winner-tag">Selected</span></td>
+              <td class="tabular"><strong>99.98%</strong></td>
+              <td class="tabular">96.90%</td>
+              <td class="tabular">98.42%</td>
+              <td class="tabular">83.69%</td>
+              <td class="tabular">210.6 s</td>
+            </tr>
+            <tr>
+              <td>Random Forest</td>
+              <td class="tabular">99.93%</td>
+              <td class="tabular">96.99%</td>
+              <td class="tabular">98.44%</td>
+              <td class="tabular">86.56%</td>
+              <td class="tabular">1,390.7 s</td>
+            </tr>
+            <tr>
+              <td>1D-CNN (PyTorch, optional)</td>
+              <td class="tabular">98.66%</td>
+              <td class="tabular">98.58%</td>
+              <td class="tabular">98.62%</td>
+              <td class="tabular">66.83%</td>
+              <td class="tabular">209.2 s</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="figures" class="card">
+      <div class="section-head">
+        <h2>Explainability &amp; Confusion Matrix</h2>
+        <span class="tag">Generated by Notebook 03</span>
+      </div>
+      <div class="figures-grid">
+        <figure class="figure-box">
+          <img src="./figures/shap_global_importance.png" alt="Top 20 global SHAP features bar chart" loading="lazy" />
+          <figcaption>Top 20 global SHAP features across 1,013 stratified test flows (<code>Flow IAT Min</code>, <code>Flow Packets/s</code>, <code>Flow IAT Mean</code>, <code>Flow Duration</code>, <code>Fwd Packets/s</code>).</figcaption>
+        </figure>
+        <figure class="figure-box">
+          <img src="./figures/test_binary_confusion_matrix.png" alt="Binary test set confusion matrix" loading="lazy" />
+          <figcaption>Final test-set binary confusion matrix: <strong>246,049 TN</strong>, <strong>2,134 FP</strong>, <strong>8 FN</strong>, <strong>66,460 TP</strong>.</figcaption>
+        </figure>
       </div>
     </section>
 
     <section class="card">
-      <h2>Key Engineering Highlights</h2>
-      <ul class="link-list">
-        <li><strong>Leakage-Free Data Hygiene:</strong> Deduplication before 70/15/15 stratified split; Distrinet <code>Attempted Category</code> and identifier columns dropped; train-only median imputation.</li>
-        <li><strong>CPU-Safe Explainability:</strong> Reusable <code>TreeExplainer</code> with unambiguous <code>direction</code> and <code>risk_effect</code> semantics for both <code>BENIGN</code> and attack flows.</li>
-        <li><strong>Grounded LLM Reporting:</strong> Local Ollama (<code>temperature=0.1</code>) fixed 5-section template with automated grounding verification and MITRE ATT&amp;CK context.</li>
-        <li><strong>Zero-Card Deployment:</strong> Parameterized Cloudflare D1 REST writes, native Pages Functions bindings, and zero secrets in static sites.</li>
-      </ul>
-    </section>
-
-    <section id="links" class="card">
-      <h2>Live Demo Links <em>(zero secrets on this static page)</em></h2>
-      <ul class="link-list">
-        <li><strong>Hugging Face Space (ML + SHAP Engine):</strong> <a href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">sriiiii7777/cloud-ids-db</a></li>
-        <li><strong>Cloudflare Workers (Live Alert Dashboard):</strong> <a href="https://cloud-ids.tgbsri2006.workers.dev/" target="_blank" rel="noopener noreferrer">cloud-ids.tgbsri2006.workers.dev</a></li>
-        <li><strong>Source Code:</strong> <a href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">github.com/AWT-SRIRAM/CLOUD-IDS</a></li>
-      </ul>
+      <h2>Engineering &amp; Security Highlights</h2>
+      <div class="highlights-grid">
+        <div class="highlight">
+          <strong>Leakage-Free Splits</strong>
+          <p>3,141 exact duplicates dropped before the 70/15/15 stratified split; identifiers &amp; Distrinet leakage columns removed; train-only median imputation.</p>
+        </div>
+        <div class="highlight">
+          <strong>Unambiguous SHAP</strong>
+          <p>Reusable CPU-safe <code>TreeExplainer</code> with explicit <code>direction</code> and <code>risk_effect</code> semantics flipped cleanly for <code>BENIGN</code> flows.</p>
+        </div>
+        <div class="highlight">
+          <strong>Grounded LLM Reports</strong>
+          <p>On-demand local Ollama (<code>temperature=0.1</code>) fixed 5-section reports with automated checks for missing sections and hallucinated IPv4/CVE strings.</p>
+        </div>
+        <div class="highlight">
+          <strong>Zero-Card Deployment</strong>
+          <p>Parameterized D1 REST writes, native Worker bindings, clamped pagination, XSS-safe DOM rendering, and 44/44 passing offline CI tests.</p>
+        </div>
+      </div>
     </section>
   </main>
 
-  <footer class="container footer">
-    <p>CLOUD-IDS • Built with shared preprocessing, strict validation hygiene, and grounded explainability.</p>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span><strong>CLOUD-IDS</strong> · Static academic showcase (zero secrets)</span>
+      <span>
+        <a href="https://cloud-ids.tgbsri2006.workers.dev/" target="_blank" rel="noopener noreferrer">Live Dashboard</a>
+        ·
+        <a href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">HF Space</a>
+        ·
+        <a href="https://github.com/AWT-SRIRAM/CLOUD-IDS" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </span>
+    </div>
   </footer>
+
+  <script>
+    (function () {
+      function applyTheme(t) {
+        var valid = t === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", valid);
+        var lbl = document.getElementById("theme-label");
+        if (lbl) lbl.textContent = valid === "dark" ? "Light" : "Dark";
+        try { localStorage.setItem("cloud-ids-theme", valid); } catch (e) {}
+      }
+      applyTheme(document.documentElement.getAttribute("data-theme") || "light");
+      document.getElementById("theme-toggle").addEventListener("click", function () {
+        applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+    })();
+  </script>
 </body>
 </html>
