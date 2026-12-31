@@ -12,7 +12,8 @@ directory = "."
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "cloud-ids-db"
-# database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+# [[d1_databases]] ID is non-secret (per AGENTS.md: IDs only, NEVER API tokens).
+[[d1_databases]]
+binding = "DB"
+database_name = "cloud-ids-db"
+database_id = "4c51e302-cea0-4f61-8400-794b4ce4477c"
