@@ -142,6 +142,127 @@ function makeMetaChip(labelText, valueText) {
   return chip;
 }
 
+function appendInlineFormatted(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      const strong = document.createElement("strong");
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = token.slice(1, -1);
+      parent.appendChild(code);
+    }
+    lastIndex = tokenRe.lastIndex;
+  }
+  if (lastIndex < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+function renderReport(reportText) {
+  const container = document.getElementById("detail-report");
+  const pill = document.getElementById("report-source-pill");
+  container.textContent = "";
+
+  const clean = typeof reportText === "string" ? reportText.trim() : "";
+  if (!clean) {
+    pill.className = "report-pill report-pill-empty";
+    pill.textContent = "Not generated";
+    const empty = document.createElement("p");
+    empty.className = "muted small report-empty";
+    empty.textContent =
+      "No AI incident report is attached to this alert (scored before Gemini reporting was enabled, or outside the batch severity cap). " +
+      "New attacks scored in the Hugging Face Space with GEMINI_API_KEY configured will appear here automatically.";
+    container.appendChild(empty);
+    return;
+  }
+
+  const isFallback = clean.toLowerCase().includes("deterministic fallback");
+  pill.className = `report-pill ${isFallback ? "report-pill-empty" : "report-pill-ok"}`;
+  pill.textContent = isFallback ? "Template Fallback" : "AI Generated · Grounded";
+
+  const lines = clean.split(/\r?\n/);
+  let currentList = null;
+  let currentListTag = null;
+
+  const ensureList = (tag) => {
+    if (!currentList || currentListTag !== tag) {
+      currentList = document.createElement(tag);
+      currentListTag = tag;
+      container.appendChild(currentList);
+    }
+    return currentList;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      currentList = null;
+      currentListTag = null;
+      continue;
+    }
+
+    const headingMatch = line.match(/^#{1,4}\s+(.*)$/);
+    if (headingMatch) {
+      currentList = null;
+      currentListTag = null;
+      const h4 = document.createElement("h4");
+      appendInlineFormatted(h4, headingMatch[1]);
+      container.appendChild(h4);
+      continue;
+    }
+
+    const checkMatch = line.match(/^[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (checkMatch) {
+      const ul = ensureList("ul");
+      ul.className = "report-checklist";
+      const li = document.createElement("li");
+      li.className = "report-check";
+      const box = document.createElement("span");
+      box.className = "report-check-box";
+      box.textContent = checkMatch[1].toLowerCase() === "x" ? "☑" : "☐";
+      box.setAttribute("aria-hidden", "true");
+      const textWrap = document.createElement("span");
+      appendInlineFormatted(textWrap, checkMatch[2]);
+      li.append(box, textWrap);
+      ul.appendChild(li);
+      continue;
+    }
+
+    const bulletMatch = line.match(/^[-*]\s+(.*)$/);
+    if (bulletMatch) {
+      const ul = ensureList("ul");
+      const li = document.createElement("li");
+      appendInlineFormatted(li, bulletMatch[1]);
+      ul.appendChild(li);
+      continue;
+    }
+
+    const orderedMatch = line.match(/^\d+\.\s+(.*)$/);
+    if (orderedMatch) {
+      const ol = ensureList("ol");
+      const li = document.createElement("li");
+      appendInlineFormatted(li, orderedMatch[1]);
+      ol.appendChild(li);
+      continue;
+    }
+
+    currentList = null;
+    currentListTag = null;
+    const p = document.createElement("p");
+    appendInlineFormatted(p, line);
+    container.appendChild(p);
+  }
+}
+
 function renderDetail(alert) {
   state.selectedId = alert.id;
   const panel = document.getElementById("detail-panel");
@@ -216,6 +337,8 @@ function renderDetail(alert) {
     }
   }
 
+  renderReport(alert.report_text);
+
   panel.classList.remove("hidden");
   renderTableRows();
 }
@@ -235,7 +358,7 @@ function renderTableRows() {
   if (filtered.length === 0) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 6;
+    td.colSpan = 7;
     td.className = "muted empty-cell";
     td.textContent = query
       ? "No alerts on this page match your search."
@@ -286,7 +409,20 @@ function renderTableRows() {
     tdSrc.className = "muted small";
     tdSrc.textContent = String(alert.source || "—");
 
-    tr.append(tdId, tdTime, tdSev, tdLabel, tdConf, tdSrc);
+    const tdRep = document.createElement("td");
+    const hasReport = typeof alert.report_text === "string" && alert.report_text.trim().length > 0;
+    if (hasReport) {
+      const tag = document.createElement("span");
+      tag.className = "report-tag";
+      tag.textContent = "LLM";
+      tag.title = "AI incident report available";
+      tdRep.appendChild(tag);
+    } else {
+      tdRep.className = "muted small";
+      tdRep.textContent = "—";
+    }
+
+    tr.append(tdId, tdTime, tdSev, tdLabel, tdConf, tdSrc, tdRep);
     tbody.appendChild(tr);
   }
 }

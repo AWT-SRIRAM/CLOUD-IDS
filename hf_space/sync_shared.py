@@ -16,8 +16,11 @@ HF_DIR = REPO_ROOT / "hf_space"
 SHARED_FILES = [
     ("src/preprocess.py", "src/preprocess.py"),
     ("src/explain.py", "src/explain.py"),
+    ("src/mitre.py", "src/mitre.py"),
     ("api/severity.py", "api/severity.py"),
     ("api/d1_client.py", "api/d1_client.py"),
+    ("api/reporter.py", "api/reporter.py"),
+    ("api/gemini_reporter.py", "api/gemini_reporter.py"),
 ]
 
 MODEL_FILES = [

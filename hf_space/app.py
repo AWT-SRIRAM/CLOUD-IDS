@@ -1,17 +1,20 @@
 """Hugging Face Spaces Gradio app for CLOUD-IDS (Phase 8).
 
 Design rules:
-- Runs strictly in SHAP-only mode (no Ollama).
-- Keeps tree-model and SHAP inference on CPU (OUTSIDE @spaces.GPU) so the
+- Runs CPU-only tree-model + SHAP inference (OUTSIDE @spaces.GPU) so the
   5-minute/day free ZeroGPU quota is never consumed.
+- Optionally enriches flagged alerts with MITRE ATT&CK metadata and grounded
+  Gemini REST API incident reports when GEMINI_API_KEY is configured in Space Secrets.
 - Never persists SQLite/files locally (ephemeral disk wipes on restart/sleep).
-- Writes flagged alerts to Cloudflare D1 over HTTPS port 443 using parameterized SQL.
+- Writes flagged alerts (and optional report_text) to Cloudflare D1 over HTTPS
+  port 443 using parameterized SQL.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -48,8 +51,14 @@ if str(IMPORT_ROOT) not in sys.path:
     sys.path.insert(0, str(IMPORT_ROOT))
 
 from api.d1_client import insert_alert_d1, is_d1_configured  # noqa: E402
+from api.gemini_reporter import (  # noqa: E402
+    generate_gemini_report,
+    get_max_batch_reports,
+    is_gemini_configured,
+)
 from api.severity import classify_severity  # noqa: E402
 from src.explain import create_explainer, explain_predictions  # noqa: E402
+from src.mitre import map_label_to_mitre  # noqa: E402
 from src.preprocess import load_schema, transform_features  # noqa: E402
 
 MODELS_DIR = IMPORT_ROOT / "models"
@@ -94,7 +103,14 @@ def _load_runtime() -> dict[str, Any]:
 RUNTIME = _load_runtime()
 
 
-def _score_dataframe(df: pd.DataFrame, *, source: str, top_k: int = 5) -> list[dict[str, Any]]:
+def _score_dataframe(
+    df: pd.DataFrame,
+    *,
+    source: str,
+    top_k: int = 5,
+    max_llm_reports: int = 0,
+    llm_severities: frozenset[str] | None = None,
+) -> list[dict[str, Any]]:
     keep_cols = [c for c in df.columns if str(c).strip().lower() not in LABEL_COLUMNS_LOWER]
     X = transform_features(df.loc[:, keep_cols], RUNTIME["schema"], strict=False)
     probas = RUNTIME["model"].predict_proba(X.to_numpy(dtype=np.float32, copy=False))
@@ -110,6 +126,8 @@ def _score_dataframe(df: pd.DataFrame, *, source: str, top_k: int = 5) -> list[d
         explainer=RUNTIME["explainer"],
     )
 
+    gemini_ready = is_gemini_configured()
+    reports_generated = 0
     results: list[dict[str, Any]] = []
     for cls_id_np, proba_row, shap_reasons in zip(pred_ids, probas, explanations):
         cls_id = int(cls_id_np)
@@ -117,15 +135,48 @@ def _score_dataframe(df: pd.DataFrame, *, source: str, top_k: int = 5) -> list[d
         confidence = float(proba_row[cls_id])
         severity = classify_severity(label, confidence)
         is_attack = cls_id != RUNTIME["benign_id"]
+        mitre = map_label_to_mitre(label)
 
+        report_text: str | None = None
+        grounding_passed: bool | None = None
+        report_status = "skipped (BENIGN)"
         d1_status = "skipped (BENIGN)"
+
         if is_attack:
+            if not gemini_ready:
+                report_status = "skipped (GEMINI_API_KEY not set)"
+            elif llm_severities is not None and severity not in llm_severities:
+                report_status = f"skipped ({severity})"
+            elif max_llm_reports <= 0 or reports_generated >= max_llm_reports:
+                report_status = f"skipped (cap {max_llm_reports} reached)"
+            else:
+                alert_ctx = {
+                    "id": "pending-d1",
+                    "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    "source": source,
+                    "predicted_label": label,
+                    "confidence": confidence,
+                    "severity": severity,
+                    "mitre": mitre,
+                    "shap": shap_reasons,
+                }
+                gem = generate_gemini_report(alert_ctx)
+                if gem["ok"]:
+                    reports_generated += 1
+                    report_text = gem["report_text"]
+                    grounding_passed = gem["grounding_passed"]
+                    suffix = "" if grounding_passed else " [grounding warnings]"
+                    report_status = f"generated ({gem['model']}){suffix}"
+                else:
+                    report_status = f"error: {gem['error']}"
+
             d1_res = insert_alert_d1(
                 predicted_label=label,
                 confidence=confidence,
                 severity=severity,
                 shap_reasons=shap_reasons,
                 source=source,
+                report_text=report_text,
             )
             if d1_res["ok"]:
                 d1_status = "written to D1"
@@ -140,6 +191,10 @@ def _score_dataframe(df: pd.DataFrame, *, source: str, top_k: int = 5) -> list[d
                 "is_attack": is_attack,
                 "confidence": round(confidence, 4),
                 "severity": severity,
+                "mitre": mitre,
+                "report_status": report_status,
+                "grounding_passed": grounding_passed,
+                "report_text": report_text,
                 "d1_status": d1_status,
                 "shap": shap_reasons,
             }
@@ -147,20 +202,32 @@ def _score_dataframe(df: pd.DataFrame, *, source: str, top_k: int = 5) -> list[d
     return results
 
 
-def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame]:
+def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, str]:
     if not RUNTIME["loaded"]:
-        return json.dumps({"error": RUNTIME["error"]}, indent=2), pd.DataFrame()
+        return json.dumps({"error": RUNTIME["error"]}, indent=2), pd.DataFrame(), ""
     try:
         record = json.loads(raw_json)
         if not isinstance(record, dict):
             raise ValueError("Input JSON must be an object mapping feature names to values.")
     except (ValueError, TypeError) as exc:
-        return json.dumps({"error": f"Invalid JSON input: {exc}"}, indent=2), pd.DataFrame()
+        return json.dumps({"error": f"Invalid JSON input: {exc}"}, indent=2), pd.DataFrame(), ""
 
-    res = _score_dataframe(pd.DataFrame([record]), source="hf_space", top_k=top_k)[0]
+    res = _score_dataframe(
+        pd.DataFrame([record]),
+        source="hf_space",
+        top_k=top_k,
+        max_llm_reports=1,
+        llm_severities=None,
+    )[0]
     shap_df = pd.DataFrame(res["shap"])
-    summary = {k: v for k, v in res.items() if k != "shap"}
-    return json.dumps(summary, indent=2), shap_df
+    summary = {k: v for k, v in res.items() if k not in ("shap", "report_text")}
+    if res["report_text"]:
+        report_md = res["report_text"]
+        if res["grounding_passed"] is False:
+            report_md += "\n\n> **Grounding notice:** Review output against the raw JSON fields above."
+    else:
+        report_md = f"*Incident report {res['report_status']}.*"
+    return json.dumps(summary, indent=2), shap_df, report_md
 
 
 def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, pd.DataFrame]:
@@ -180,15 +247,25 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, pd.DataFrame]:
     else:
         cap_note = ""
 
-    results = _score_dataframe(df, source="hf_space_csv", top_k=top_k)
+    batch_cap = get_max_batch_reports()
+    results = _score_dataframe(
+        df,
+        source="hf_space_csv",
+        top_k=top_k,
+        max_llm_reports=batch_cap,
+        llm_severities=frozenset({"CRITICAL", "HIGH"}),
+    )
     attacks = sum(1 for r in results if r["is_attack"])
     written = sum(1 for r in results if r["d1_status"] == "written to D1")
+    reports = sum(1 for r in results if r["report_text"])
     table = pd.DataFrame(
         [
             {
                 "predicted_label": r["predicted_label"],
                 "confidence": r["confidence"],
                 "severity": r["severity"],
+                "mitre": r["mitre"]["technique_id"] if r["mitre"] else "—",
+                "report_status": r["report_status"],
                 "d1_status": r["d1_status"],
                 "top_feature": r["shap"][0]["feature"] if r["shap"] else "",
             }
@@ -197,20 +274,27 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, pd.DataFrame]:
     )
     msg = (
         f"Scored **{len(results)}** flow(s){cap_note} — "
-        f"**{attacks}** attack(s) detected, **{written}** written to Cloudflare D1."
+        f"**{attacks}** attack(s) detected, **{written}** written to Cloudflare D1, "
+        f"**{reports}** LLM incident report(s) generated (cap: {batch_cap} HIGH/CRITICAL per CSV)."
     )
     return msg, table
 
 
 def build_interface() -> gr.Blocks:
     d1_badge = "Configured (HTTPS port 443)" if is_d1_configured() else "Not configured (read-only demo)"
+    batch_cap = get_max_batch_reports()
+    gemini_badge = (
+        f"Enabled (max {batch_cap} HIGH/CRITICAL per CSV)"
+        if is_gemini_configured()
+        else "Not configured (SHAP-only)"
+    )
     model_badge = RUNTIME["model_name"] if RUNTIME["loaded"] else "Model not uploaded yet"
 
-    with gr.Blocks(title="CLOUD-IDS — Online ML + SHAP Engine") as demo:
+    with gr.Blocks(title="CLOUD-IDS — Online ML + SHAP + LLM Engine") as demo:
         gr.Markdown(
-            "# 🛡️ CLOUD-IDS — Online ML + SHAP Engine\n"
-            "SHAP-only CPU inference (ZeroGPU quota preserved, no Ollama). "
-            f"**Model:** `{model_badge}` | **Cloudflare D1:** `{d1_badge}`"
+            "# 🛡️ CLOUD-IDS — Online ML + SHAP + LLM Engine\n"
+            "CPU inference (ZeroGPU quota preserved) with MITRE ATT&CK mapping and optional Gemini incident reports. "
+            f"**Model:** `{model_badge}` | **Cloudflare D1:** `{d1_badge}` | **Gemini LLM:** `{gemini_badge}`"
         )
         if not RUNTIME["loaded"]:
             gr.Markdown(f"> ⚠️ {RUNTIME['error']}")
@@ -223,12 +307,13 @@ def build_interface() -> gr.Blocks:
             )
             single_topk = gr.Slider(1, 10, value=5, step=1, label="Top SHAP features")
             single_btn = gr.Button("Score Flow", variant="primary")
-            single_out = gr.Code(label="Prediction & D1 Status", language="json")
+            single_out = gr.Code(label="Prediction, MITRE & D1 Status", language="json")
             single_shap = gr.Dataframe(label="Top SHAP Attributions")
+            single_report = gr.Markdown(label="AI Incident Report (Gemini LLM)")
             single_btn.click(
                 fn=score_single_json,
                 inputs=[json_input, single_topk],
-                outputs=[single_out, single_shap],
+                outputs=[single_out, single_shap, single_report],
             )
 
         with gr.Tab("Batch CSV Upload"):
@@ -236,7 +321,7 @@ def build_interface() -> gr.Blocks:
             csv_topk = gr.Slider(1, 10, value=3, step=1, label="Top SHAP features")
             csv_btn = gr.Button("Score CSV", variant="primary")
             csv_summary = gr.Markdown()
-            csv_table = gr.Dataframe(label="Scored Flows & D1 Status")
+            csv_table = gr.Dataframe(label="Scored Flows, MITRE, Report & D1 Status")
             csv_btn.click(
                 fn=score_csv_file,
                 inputs=[csv_input, csv_topk],

@@ -144,13 +144,21 @@
         </div>
       </div>
       <div id="shap-list" class="shap-list"></div>
+
+      <div class="report-section">
+        <div class="report-header">
+          <h3>AI Incident Report</h3>
+          <span id="report-source-pill" class="report-pill report-pill-empty">Not generated</span>
+        </div>
+        <div id="detail-report" class="report-body"></div>
+      </div>
     </section>
 
     <section class="panel">
       <div class="panel-header">
         <div>
           <h2>Flagged Alerts</h2>
-          <p id="alerts-caption" class="muted small">Click any row to inspect SHAP attributions and MITRE mapping.</p>
+          <p id="alerts-caption" class="muted small">Click any row to inspect SHAP attributions, MITRE mapping, and AI incident report.</p>
         </div>
         <div class="controls-row">
           <div class="search-wrap">
@@ -184,10 +192,11 @@
               <th>Predicted Label</th>
               <th>Confidence</th>
               <th>Source</th>
+              <th>Report</th>
             </tr>
           </thead>
           <tbody id="alerts-tbody">
-            <tr><td colspan="6" class="muted empty-cell">Loading alerts from Cloudflare D1…</td></tr>
+            <tr><td colspan="7" class="muted empty-cell">Loading alerts from Cloudflare D1…</td></tr>
           </tbody>
         </table>
       </div>
