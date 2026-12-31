@@ -20,7 +20,7 @@ Cloudflare Pages Frontend ◀──(Native D1 Binding)── Pages Functions ─
 |---|---|---|
 | **Hugging Face Spaces** | Online ML + SHAP engine (`hf_space/`, Gradio ZeroGPU, CPU-only) | https://huggingface.co/spaces/sriiiii7777/cloud-ids-db |
 | **Cloudflare D1** | Serverless SQLite alert DB reusing `db/schema.sql` (`cloud-ids-db`) | _Internal binding / REST API_ |
-| **Cloudflare Pages** | Live web dashboard (`frontend/` + native D1 Functions) | `[PENDING_CF_PAGES_URL]` |
+| **Cloudflare Workers** | Live web dashboard (`frontend/` + native D1 binding) | https://cloud-ids.tgbsri2006.workers.dev/ |
 | **GitHub Pages** | Static showcase & metrics site (`site/`, zero secrets) | https://awt-sriram.github.io/CLOUD-IDS/ |
 
 ---

@@ -1,9 +1,18 @@
-# Cloudflare Pages + D1 binding configuration (IDs only — NEVER put API tokens here).
-name = "cloud-ids-dashboard"
-compatibility_date = "2026-12-01"
-pages_build_output_dir = "."
+# Cloudflare Workers Static Assets config for CLOUD-IDS (IDs only — NEVER put API tokens here).
+# Bind your D1 database (`cloud-ids-db`) as variable name `DB` in:
+# Cloudflare Dashboard -> Workers & Pages -> cloud-ids -> Settings -> Bindings.
+# (Or uncomment [[d1_databases]] below with your real D1 UUID for CLI wrangler deploys.)
 
-[[d1_databases]]
-binding = "DB"
-database_name = "cloud-ids-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+name = "cloud-ids"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "."
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "cloud-ids-db"
+# database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
