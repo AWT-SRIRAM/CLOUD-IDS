@@ -18,23 +18,24 @@ Cloudflare Pages Frontend ◀──(Native D1 Binding)── Pages Functions ─
 
 | Platform | Role | Live URL |
 |---|---|---|
-| **Hugging Face Spaces** | Online ML + SHAP engine (`hf_space/`, Gradio ZeroGPU, CPU-only) | `[PENDING_HF_SPACE_URL]` |
-| **Cloudflare D1** | Serverless SQLite alert DB reusing `db/schema.sql` | _Internal binding / REST API_ |
+| **Hugging Face Spaces** | Online ML + SHAP engine (`hf_space/`, Gradio ZeroGPU, CPU-only) | https://huggingface.co/spaces/sriiiii7777/cloud-ids-db |
+| **Cloudflare D1** | Serverless SQLite alert DB reusing `db/schema.sql` (`cloud-ids-db`) | _Internal binding / REST API_ |
 | **Cloudflare Pages** | Live web dashboard (`frontend/` + native D1 Functions) | `[PENDING_CF_PAGES_URL]` |
-| **GitHub Pages** | Static showcase & metrics site (`site/`, zero secrets) | `[PENDING_GH_PAGES_URL]` |
+| **GitHub Pages** | Static showcase & metrics site (`site/`, zero secrets) | https://awt-sriram.github.io/CLOUD-IDS/ |
 
 ---
 
-## Final Model Metrics *(paste after running Notebooks 01–03)*
+## Final Model Metrics *(Distrinet Corrected CICIDS2017 — single test evaluation)*
 
 | Metric | Value |
 |---|---|
-| Dataset | Distrinet Corrected CICIDS2017 (`[PENDING_REAL_METRICS]` rows after dedup) |
-| Winning Model (selected on `val.csv`) | `[PENDING_REAL_METRICS]` (Random Forest / XGBoost) |
-| Test Binary Recall (`BENIGN` vs `ATTACK`) | `[PENDING_REAL_METRICS]` |
-| Test Binary Precision / F1 / FPR | `[PENDING_REAL_METRICS]` |
-| Test Multiclass Macro F1 / Weighted F1 | `[PENDING_REAL_METRICS]` |
-| Global Top SHAP Features | `[PENDING_REAL_METRICS]` |
+| Dataset | Distrinet Corrected CICIDS2017 (`2,097,671` rows after dedup; 77 features, 25 classes) |
+| Winning Model (selected on `val.csv`) | **XGBoost** (`4.35 MB`, `210.6s` on T4 GPU) |
+| Test Binary Recall (`BENIGN` vs `ATTACK`) | **99.99%** (`66,460 / 66,468` attacks caught; only `8` FN) |
+| Test Binary Precision / F1 / FPR | **96.89%** / **98.41%** / **0.86%** |
+| Test ROC-AUC / PR-AUC | **99.97%** / **99.88%** |
+| Test Multiclass Macro F1 / Weighted F1 | **85.90%** / **99.32%** |
+| Global Top 5 SHAP Features | `Flow IAT Min`, `Flow Packets/s`, `Flow IAT Mean`, `Flow Duration`, `Fwd Packets/s` |
 
 ---
 
