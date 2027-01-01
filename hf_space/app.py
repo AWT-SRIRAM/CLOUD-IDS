@@ -14,14 +14,21 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import gradio as gr
 import joblib
+import matplotlib
 import numpy as np
 import pandas as pd
+
+matplotlib.use("Agg")
+from matplotlib.figure import Figure  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 try:
     import spaces  # type: ignore[import-not-found]
@@ -202,15 +209,184 @@ def _score_dataframe(
     return results
 
 
-def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, str]:
+def _build_shap_plot(shap_items: list[dict[str, Any]], label: str, severity: str) -> Figure | None:
+    """Create a thread-safe horizontal bar chart for top SHAP feature attributions."""
+    if not shap_items:
+        return None
+    items = list(reversed(shap_items))
+    features = [str(item.get("feature", "unknown")) for item in items]
+    values = [float(item.get("shap_value", 0.0)) for item in items]
+    colors = [
+        "#dc2626" if item.get("risk_effect") == "increases_risk" else "#16a34a"
+        for item in items
+    ]
+    abs_vals = [abs(v) for v in values]
+    max_abs = max(abs_vals) if abs_vals else 1.0
+    if max_abs <= 0:
+        max_abs = 1.0
+
+    fig = Figure(figsize=(7.2, max(2.9, 0.52 * len(items) + 1.2)), dpi=115, facecolor="#ffffff")
+    ax = fig.add_subplot(111)
+    ax.set_facecolor("#ffffff")
+    y_pos = np.arange(len(items))
+    bars = ax.barh(y_pos, abs_vals, color=colors, height=0.62, edgecolor="none")
+
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(features, fontsize=9, color="#0f172a")
+    ax.set_xlabel("|SHAP value| (impact on predicted class)", fontsize=9, color="#334155")
+    ax.set_title(f"SHAP Impact — {label} ({severity})", fontsize=10.5, fontweight="bold", color="#0f172a", pad=10)
+    ax.set_xlim(0, max_abs * 1.26)
+    ax.grid(axis="x", linestyle="--", linewidth=0.6, alpha=0.4, color="#94a3b8")
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#cbd5e1")
+    ax.spines["bottom"].set_color("#cbd5e1")
+    ax.tick_params(axis="x", colors="#475569", labelsize=8.5)
+
+    for bar, raw_v in zip(bars, values):
+        sign = "+" if raw_v >= 0 else ""
+        ax.text(
+            bar.get_width() + max_abs * 0.02,
+            bar.get_y() + bar.get_height() / 2,
+            f"{sign}{raw_v:.3f}",
+            va="center",
+            ha="left",
+            fontsize=8.2,
+            color="#334155",
+            fontweight="semibold",
+        )
+
+    ax.legend(
+        handles=[
+            Patch(facecolor="#dc2626", label="Increases risk"),
+            Patch(facecolor="#16a34a", label="Decreases risk"),
+        ],
+        loc="lower right",
+        frameon=False,
+        fontsize=8,
+    )
+    fig.tight_layout()
+    return fig
+
+
+def _build_severity_plot(results: list[dict[str, Any]]) -> Figure | None:
+    """Create a bar chart summarizing flow counts by severity level."""
+    if not results:
+        return None
+    counts = Counter(str(r.get("severity", "INFO")).upper() for r in results)
+    order = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+    labels = [sev for sev in order if counts.get(sev, 0) > 0]
+    if not labels:
+        return None
+    vals = [counts[sev] for sev in labels]
+    palette = {
+        "CRITICAL": "#dc2626",
+        "HIGH": "#ea580c",
+        "MEDIUM": "#d97706",
+        "LOW": "#2563eb",
+        "INFO": "#16a34a",
+    }
+    colors = [palette.get(sev, "#64748b") for sev in labels]
+
+    fig = Figure(figsize=(5.4, 3.2), dpi=115, facecolor="#ffffff")
+    ax = fig.add_subplot(111)
+    ax.set_facecolor("#ffffff")
+    bars = ax.bar(labels, vals, color=colors, width=0.58)
+    ax.set_title("Flows by Severity", fontsize=10.5, fontweight="bold", color="#0f172a", pad=10)
+    ax.set_ylabel("Count", fontsize=9, color="#334155")
+    ax.set_ylim(0, max(vals) * 1.22)
+    ax.yaxis.get_major_locator().set_params(integer=True)
+    ax.grid(axis="y", linestyle="--", linewidth=0.6, alpha=0.4, color="#94a3b8")
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#cbd5e1")
+    ax.spines["bottom"].set_color("#cbd5e1")
+    ax.tick_params(colors="#334155", labelsize=8.5)
+
+    for bar, v in zip(bars, vals):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + max(vals) * 0.03,
+            str(v),
+            ha="center",
+            va="bottom",
+            fontsize=8.8,
+            fontweight="bold",
+            color="#0f172a",
+        )
+
+    fig.tight_layout()
+    return fig
+
+
+def _build_attack_plot(results: list[dict[str, Any]], top_n: int = 10) -> Figure | None:
+    """Create a horizontal bar chart of the top detected attack families."""
+    if not results:
+        return None
+    attacks = Counter(str(r.get("predicted_label", "UNKNOWN")) for r in results if r.get("is_attack"))
+    fig = Figure(figsize=(6.4, max(3.2, 0.38 * min(len(attacks), top_n) + 1.2)), dpi=115, facecolor="#ffffff")
+    ax = fig.add_subplot(111)
+    ax.set_facecolor("#ffffff")
+
+    if not attacks:
+        ax.text(0.5, 0.5, "No attacks detected\n(all flows BENIGN)", ha="center", va="center", fontsize=10, color="#15803d")
+        ax.set_axis_off()
+        fig.tight_layout()
+        return fig
+
+    top_items = list(reversed(attacks.most_common(top_n)))
+    labels = [name for name, _ in top_items]
+    vals = [cnt for _, cnt in top_items]
+    bars = ax.barh(np.arange(len(labels)), vals, color="#2563eb", height=0.62)
+    ax.set_yticks(np.arange(len(labels)))
+    ax.set_yticklabels(labels, fontsize=8.5, color="#0f172a")
+    ax.set_xlabel("Flagged Flows", fontsize=9, color="#334155")
+    ax.set_title(f"Top Attack Families (top {min(len(attacks), top_n)})", fontsize=10.5, fontweight="bold", color="#0f172a", pad=10)
+    ax.set_xlim(0, max(vals) * 1.22)
+    ax.xaxis.get_major_locator().set_params(integer=True)
+    ax.grid(axis="x", linestyle="--", linewidth=0.6, alpha=0.4, color="#94a3b8")
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#cbd5e1")
+    ax.spines["bottom"].set_color("#cbd5e1")
+    ax.tick_params(axis="x", colors="#475569", labelsize=8.5)
+
+    for bar, v in zip(bars, vals):
+        ax.text(
+            bar.get_width() + max(vals) * 0.02,
+            bar.get_y() + bar.get_height() / 2,
+            str(v),
+            va="center",
+            ha="left",
+            fontsize=8.3,
+            fontweight="semibold",
+            color="#334155",
+        )
+
+    fig.tight_layout()
+    return fig
+
+
+def _write_json_export(results: list[dict[str, Any]], *, prefix: str = "cloud_ids_scored") -> str:
+    """Write scored results to a temp JSON file for Gradio download (JSONBee-ready)."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    out_path = Path(tempfile.gettempdir()) / f"{prefix}_{ts}.json"
+    out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    return str(out_path)
+
+
+def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, Figure | None, str]:
     if not RUNTIME["loaded"]:
-        return json.dumps({"error": RUNTIME["error"]}, indent=2), pd.DataFrame(), ""
+        return json.dumps({"error": RUNTIME["error"]}, indent=2), pd.DataFrame(), None, ""
     try:
         record = json.loads(raw_json)
         if not isinstance(record, dict):
             raise ValueError("Input JSON must be an object mapping feature names to values.")
     except (ValueError, TypeError) as exc:
-        return json.dumps({"error": f"Invalid JSON input: {exc}"}, indent=2), pd.DataFrame(), ""
+        return json.dumps({"error": f"Invalid JSON input: {exc}"}, indent=2), pd.DataFrame(), None, ""
 
     res = _score_dataframe(
         pd.DataFrame([record]),
@@ -220,6 +396,7 @@ def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, str
         llm_severities=None,
     )[0]
     shap_df = pd.DataFrame(res["shap"])
+    shap_plot = _build_shap_plot(res["shap"], res["predicted_label"], res["severity"])
     summary = {k: v for k, v in res.items() if k not in ("shap", "report_text")}
     if res["report_text"]:
         report_md = res["report_text"]
@@ -227,19 +404,19 @@ def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, str
             report_md += "\n\n> **Grounding notice:** Review output against the raw JSON fields above."
     else:
         report_md = f"*Incident report {res['report_status']}.*"
-    return json.dumps(summary, indent=2), shap_df, report_md
+    return json.dumps(summary, indent=2), shap_df, shap_plot, report_md
 
 
-def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, pd.DataFrame]:
+def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figure | None, pd.DataFrame, str | None]:
     if not RUNTIME["loaded"]:
-        return RUNTIME["error"], pd.DataFrame()
+        return RUNTIME["error"], None, None, pd.DataFrame(), None
     if file_obj is None:
-        return "Upload a CSV file containing network flow features.", pd.DataFrame()
+        return "Upload a CSV file containing network flow features.", None, None, pd.DataFrame(), None
 
     try:
         df = pd.read_csv(file_obj.name)
     except Exception as exc:
-        return f"Could not read CSV: {exc}", pd.DataFrame()
+        return f"Could not read CSV: {exc}", None, None, pd.DataFrame(), None
 
     if len(df) > MAX_CSV_ROWS:
         df = df.iloc[:MAX_CSV_ROWS].copy()
@@ -258,6 +435,9 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, pd.DataFrame]:
     attacks = sum(1 for r in results if r["is_attack"])
     written = sum(1 for r in results if r["d1_status"] == "written to D1")
     reports = sum(1 for r in results if r["report_text"])
+    sev_plot = _build_severity_plot(results)
+    attack_plot = _build_attack_plot(results)
+    json_path = _write_json_export(results)
     table = pd.DataFrame(
         [
             {
@@ -277,7 +457,7 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, pd.DataFrame]:
         f"**{attacks}** attack(s) detected, **{written}** written to Cloudflare D1, "
         f"**{reports}** LLM incident report(s) generated (cap: {batch_cap} HIGH/CRITICAL per CSV)."
     )
-    return msg, table
+    return msg, sev_plot, attack_plot, table, json_path
 
 
 def build_interface() -> gr.Blocks:
@@ -293,7 +473,7 @@ def build_interface() -> gr.Blocks:
     with gr.Blocks(title="CLOUD-IDS — Online ML + SHAP + LLM Engine") as demo:
         gr.Markdown(
             "# 🛡️ CLOUD-IDS — Online ML + SHAP + LLM Engine\n"
-            "CPU inference (ZeroGPU quota preserved) with MITRE ATT&CK mapping and optional Gemini incident reports. "
+            "CPU inference (ZeroGPU quota preserved) with MITRE ATT&CK mapping, SHAP plots, and optional Gemini incident reports. "
             f"**Model:** `{model_badge}` | **Cloudflare D1:** `{d1_badge}` | **Gemini LLM:** `{gemini_badge}`"
         )
         if not RUNTIME["loaded"]:
@@ -308,12 +488,14 @@ def build_interface() -> gr.Blocks:
             single_topk = gr.Slider(1, 10, value=5, step=1, label="Top SHAP features")
             single_btn = gr.Button("Score Flow", variant="primary")
             single_out = gr.Code(label="Prediction, MITRE & D1 Status", language="json")
-            single_shap = gr.Dataframe(label="Top SHAP Attributions")
+            with gr.Row():
+                single_plot = gr.Plot(label="SHAP Feature Impact")
+                single_shap = gr.Dataframe(label="Top SHAP Attributions")
             single_report = gr.Markdown(label="AI Incident Report (Gemini LLM)")
             single_btn.click(
                 fn=score_single_json,
                 inputs=[json_input, single_topk],
-                outputs=[single_out, single_shap, single_report],
+                outputs=[single_out, single_shap, single_plot, single_report],
             )
 
         with gr.Tab("Batch CSV Upload"):
@@ -321,11 +503,15 @@ def build_interface() -> gr.Blocks:
             csv_topk = gr.Slider(1, 10, value=3, step=1, label="Top SHAP features")
             csv_btn = gr.Button("Score CSV", variant="primary")
             csv_summary = gr.Markdown()
+            with gr.Row():
+                csv_sev_plot = gr.Plot(label="Severity Breakdown")
+                csv_attack_plot = gr.Plot(label="Top Attack Families")
+            csv_json_dl = gr.File(label="Download Scored Results (JSON — open in JSONBee)", interactive=False)
             csv_table = gr.Dataframe(label="Scored Flows, MITRE, Report & D1 Status")
             csv_btn.click(
                 fn=score_csv_file,
                 inputs=[csv_input, csv_topk],
-                outputs=[csv_summary, csv_table],
+                outputs=[csv_summary, csv_sev_plot, csv_attack_plot, csv_table, csv_json_dl],
             )
 
     return demo
