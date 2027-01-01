@@ -1,19 +1,21 @@
-# CLOUD-IDS — Report Notes & Methodology
+# CLOUD-IDS — Report Notes, Methodology & Final Results
 
-Paste final numbers from `models/model_metadata.json`, `models/shap_summary.json`, and `docs/figures/*.png` into the `[PENDING_REAL_METRICS]` slots after running Notebooks 01–03 on the real Distrinet corrected CICIDS2017 CSVs.
+Verified metrics and architecture notes for the final project report, compiled from `models/model_metadata.json`, `models/shap_summary.json`, `docs/figures/*.png`, GitHub CI, and the live cloud deployment (`ca2958a`).
 
 ---
 
 ## 1. Dataset & Preprocessing Hygiene
-- **Dataset:** Distrinet Corrected CICIDS2017 (WTMC2021 improved flow-based export).
+- **Dataset:** Distrinet Corrected CICIDS2017 (WTMC 2021 improved flow-based export fixing TCP FIN/RST termination, bulk features, and active/idle timestamp bugs in CICFlowMeter).
 - **RAM Budget:** Chunked loading (`chunksize=100_000`) with `float32` downcasting for Windows 11 (16 GB RAM).
+- **Shared Module (`src/preprocess.py`):** Imported identically by training notebooks, local FastAPI (`api/`), and the Hugging Face Space (`hf_space/`) so training and serving features never drift.
 - **Leakage Prevention:**
   - Dropped exact duplicate rows **before** the 70 / 15 / 15 stratified split.
   - Dropped identifier/leakage columns including `id`, `Flow ID`, `Src IP`, `Dst IP`, `Src Port`, `Dst Port`, `Destination Port`, `Timestamp`, and **`Attempted Category`** (label-derived column in Distrinet CSVs).
-  - Kept `Destination Port` dropped so the model learns behavioral flow characteristics instead of memorizing lab ports (80, 443, 22).
+  - Kept `Destination Port` dropped so the model learns behavioral flow patterns instead of memorizing lab ports (80, 443, 22).
   - Fitted zero-variance column removal and serving-safe median imputation **strictly on the training split** (`models/feature_schema.json`).
-- **Dual Labels:** Saved both `label_binary` (`0 = BENIGN`, `1 = ATTACK`) and `label_multiclass` (normalized attack family).
-- **Replay Sample:** `data/sample.csv` (~300 unseen **raw** test-split rows) exercises `src/preprocess.py` end-to-end.
+- **Dual Labels:** Saved both `label_binary` (`0 = BENIGN`, `1 = ATTACK`) and `label_multiclass` (25 normalized classes including `- Attempted` subclasses).
+- **Input-Completeness Guard:** `assess_feature_completeness()` measures valid finite numeric features and computes a dual **`evidence_score` (`0–70/100` flow-only ceiling)** reflecting that raw IPs, ports, and payloads are intentionally absent. Requests with `< 20%` valid features are rejected in the HF Space (and flagged with `low_evidence_warning` in local FastAPI) to prevent fabricated alerts on sparse inputs.
+- **Replay Sample:** `data/sample.csv` (`300` unseen **raw** test-split rows) exercises `src/preprocess.py` end-to-end.
 
 | Split | Row Count | Notes |
 |---|---|---|
@@ -21,12 +23,12 @@ Paste final numbers from `models/model_metadata.json`, `models/shap_summary.json
 | After global dedup | `2,097,671` | `3,141` exact duplicates dropped pre-split |
 | Train (70%) | `1,468,369` | Schema & medians fit here only (`1,158,185` benign, `310,184` attack) |
 | Validation (15%) | `314,651` | Model selection split (`248,183` benign, `66,468` attack) |
-| Test (15%) | `314,651` | Evaluated **once** in Phase 4 (`248,183` benign, `66,468` attack) |
+| Test (15%) | `314,651` | Evaluated **once** (`248,183` benign, `66,468` attack) |
 
 ---
 
 ## 2. Model Comparison (Validation Set — Phase 3)
-Core models logged with MLflow in Google Colab (LightGBM excluded per scope). Primary target: `label_multiclass` (`BENIGN = 0`, 25 classes), with derived binary metrics (`attack_prob = 1 - P(BENIGN)`).
+Core models logged with MLflow in Google Colab T4 GPU (LightGBM omitted per scope). Primary target: `label_multiclass` (`BENIGN = 0`, 25 classes), with derived binary metrics (`attack_prob = 1 - P(BENIGN)`).
 
 | Model | Val Binary Recall | Val Binary Precision | Val Binary F1 | Val FPR | Val Macro F1 | Val Weighted F1 | Train Time (s) |
 |---|---|---|---|---|---|---|---|
@@ -59,8 +61,8 @@ Core models logged with MLflow in Google Colab (LightGBM excluded per scope). Pr
 
 ---
 
-## 4. SHAP Sanity Check & Grounded Incident Reporting
-- **Shared module (`src/explain.py`):** CPU-safe `TreeExplainer` initialized once at startup, handling list/3D/2D SHAP layouts with unambiguous `direction` (`supports_prediction`/`opposes_prediction`) and `risk_effect` (`increases_risk`/`decreases_risk` flipped properly for `BENIGN`).
+## 4. Explainability, MITRE Playbooks & Grounded AI Reporting
+- **TreeSHAP (`src/explain.py`):** CPU-safe `TreeExplainer` initialized once at startup, handling list/3D/2D SHAP layouts with unambiguous `direction` (`supports_prediction`/`opposes_prediction`) and `risk_effect` (`increases_risk`/`decreases_risk` flipped properly for `BENIGN`).
 - **Top 5 global SHAP features (`1,013` stratified test rows):** `Flow IAT Min` (`0.7655`), `Flow Packets/s` (`0.5584`), `Flow IAT Mean` (`0.4460`), `Flow Duration` (`0.4234`), `Fwd Packets/s` (`0.4150`).
 - **Per-class highlights (`models/shap_summary.json`):**
   - `DDoS` → `Subflow Bwd Bytes`, `Fwd Packet Length Max`, `Total Length of Fwd Packet`
@@ -68,13 +70,42 @@ Core models logged with MLflow in Google Colab (LightGBM excluded per scope). Pr
   - `SSH - Patator` → `Fwd Packet Length Max`, `Fwd Packet Length Std`, `Down/Up Ratio`
   - `Heartbleed` → `Bwd Packet Length Max`, `Bwd Packet Length Mean`, `Subflow Bwd Bytes`
   - `DoS slowloris` → `Bwd IAT Mean`, `Fwd Packet Length Min`, `Fwd Packet Length Max`
-- **Local Ollama (`api/reporter.py`):** Fixed 5-section Markdown template (`temperature=0.1`), MITRE ATT&CK context (`src/mitre.py`), and `check_report_grounding()` verifying required sections, alert ID, label, and absence of hallucinated IPv4/CVE strings.
+- **MITRE ATT&CK & Curated Playbooks (`src/mitre.py`, `src/playbooks.py`):** Zero-overhead deterministic lookup for `T1498`, `T1046`, `T1190`, `T1110`, `T1071`, `T1021`, and `T1552` providing escalation tiers (`L1 Triage`, `L2 Review`, `L2 Immediate`) and 3 verified remediation steps fed directly into both the Alert Inspector and LLM prompts (avoiding heavy vector-DB/RAG overhead).
+- **Dual LLM Reporting (`api/reporter.py`, `api/gemini_reporter.py`):**
+  - **Local:** Ollama (`llama3.2:3b`, `temperature=0.1`).
+  - **Cloud:** Opt-in Gemini REST API (`gemini-3.5-flash-lite`, `x-goog-api-key` header, `maxOutputTokens=520`, HTTPS port 443, batch cap `5` `HIGH`/`CRITICAL` per CSV).
+  - **Prompt Hardening:** Shared 5-section plain-English template (~180–240 words), newline/control-character sanitization on untrusted fields, untrusted-data boundary rule, and `check_report_grounding()` catching missing sections and fabricated IPv4/CVE strings. Verified by `tests/test_prompt_injection.py`.
 
 ---
 
-## 5. Zero-Card Online Architecture & Live Capture
-- **Hugging Face Spaces (`hf_space/`):** Gradio ZeroGPU Space with explicit `python_version: "3.11"`, CPU-only tree+SHAP inference (outside `@spaces.GPU`), parameterized D1 REST API writes over HTTPS port 443.
-- **Cloudflare D1 (`db/schema.sql`):** Serverless SQLite reusing the exact local schema, indexed on `created_at` and `severity`.
-- **Cloudflare Pages (`frontend/`):** Native `env.DB` Pages Function bindings (`limit` clamped 1..200), XSS-safe DOM rendering (`textContent`).
-- **GitHub Pages (`site/`):** Pure static showcase with zero secrets deployed via GitHub Actions.
-- **Live Capture (`capture/`):** Matching CICFlowMeter alias mapping + safe `shell=False` subprocess execution + microsecond Scapy fallback + guaranteed `data/sample.csv` replay fallback.
+## 5. Zero-Card Online Stack & SOC Features
+- **Hugging Face Spaces (`hf_space/`):** Gradio `6.34.0` ZeroGPU Space (`python_version: "3.12"`). Tree-model, SHAP, matplotlib charts, and Gemini calls execute **outside `@spaces.GPU`** (zero GPU quota burned). Includes `Single Flow` + `Batch CSV` tabs, SHAP/Severity/Attack matplotlib charts, JSON export, sparse-input rejection, and `find_recent_alert_d1()` pre-checks so burst duplicates skip redundant Gemini calls.
+- **Cloudflare D1 (`db/schema.sql`, `db/migrate_wave1.sql`):** Serverless SQLite (`cloud-ids-db`) storing 15 columns including `repeat_count`, `last_seen_at`, `evidence_score`, `pipeline_trace_json`, `analyst_verdict`, `analyst_note`, and `verdict_at`, indexed on `created_at`, `severity`, and `(source, predicted_label, severity, last_seen_at)` to protect free-tier caps (5M reads/day, 100k writes/day, 500 MB max).
+- **Cloudflare Workers + Static Assets (`frontend/`):** `worker.js` routes `/api/alerts`, `/api/stats`, and `POST /api/alerts/:id/verdict` to shared handlers bound natively to `env.DB` (zero DB credentials in browser; `.assetsignore` blocks backend/config files).
+  - **Security Controls:** Strictly parameterized SQL, clamped pagination (`1..200`), XSS-safe DOM rendering (`createElement`/`createElementNS` + `textContent`, zero `innerHTML`), `escapeHtml()` on `.html` exports, and `ANALYST_API_KEY`-gated verdict writes (constant-time SHA-256 compare, `sessionStorage` only, fails closed with `HTTP 401`).
+  - **Live SOC UX:** `Live (10s)` toggle (OFF by default, pauses when `document.hidden`, auto-stops after 10 minutes), new-row/burst-fold pulse highlight, inline SVG `Alerts Over Time` stacked chart, `MITRE Tactics` breakdown, quick filter pills (`All`, `CRITICAL`, `HIGH`, `MEDIUM`, `With AI Report`), 3-step Alert Inspector (`What Was Detected` → `Why It Was Flagged` + Playbook → `AI Report` + 6-step `Pipeline Trace`), 1-click `.md` (YAML front-matter) and `.html` downloads, Light/Dark mode, and inline SVG favicon.
+- **GitHub Pages (`site/`):** Pure static showcase (zero secrets) deployed via `.github/workflows/pages.yml`.
+- **Live Streaming & Packet Capture (`capture/`):** `capture/stream_demo.py` replays a curated mix (`BENIGN`, diverse attacks, intentional repeats) at a safe default rate (`--interval 5 --limit 15`) straight to HF Space or local FastAPI. `capture/pcap_to_api.py` handles CICFlowMeter CSVs (`shell=False`) and Scapy fallback for local NIC/PCAP ingestion.
+
+---
+
+## 6. Related Work & Comparison
+- **DistriNet Research (`GintsEngelen/CICFlowMeter`, `WTMC2021-Code`, `CNS2022_Code`):** Source of the corrected CICIDS2017 methodology addressing flow extraction and labeling errors found in the original 2017 export.
+- **Explainable IDS Repos (`Kopika0208`, `Prateek-Pulastya`):** Focus primarily on CICIDS2017 notebooks or local Flask SHAP dashboards without grounded LLM reports, burst deduplication, or cloud persistence.
+- **LLM/SOC Triage Repos (`GikaBites/Ardea`, `Zaidzyy/AI-SOC-Analyst-L1`, `peregrine-hammingbird/incident_ai`, `akash-singh-chandel/soc-ai`, `jabirmbrok/llm-security-oc`):** Inspired `CLOUD-IDS`'s Wave 1 upgrades — burst folding, per-alert pipeline trace, human-in-the-loop verdicts measuring live FPR/MTTT, dual completeness scoring, grounded playbooks, prompt-injection tests, and `.md`/`.html` exports — adapted without heavy SIEM/Docker/FAISS dependencies.
+- **Key Contribution:** Unifies **corrected CICIDS2017 + XGBoost + TreeSHAP + MITRE playbooks + grounded dual-LLM reports (cloud Gemini & local Ollama) + live zero-card cloud deployment + L1 SOC triage workflow** in one tested repository (`63/63` automated tests in CI).
+
+---
+
+## 7. Live Verification Snapshot & Honest Limitations
+- **Verified Live State (`ca2958a`):**
+  - `python -m pytest -v` → **`63 passed`** (local & GitHub Actions CI).
+  - Live `stream_demo.py --target hf --interval 5 --limit 15` → **`10` new alerts, `3` folded bursts (`DoS Hulk ×3`, `DoS Slowhttptest ×2`), `0` errors**, `8/10` plain-English Gemini reports generated and `2` transient Gemini `HTTP 503` spikes cleanly isolated (`#305 Bot` shows `llm_report: FAILED` while all other 5 pipeline steps succeeded).
+  - Live D1 state: **`310` alerts, `313` total events, `18` AI reports, `5` timeline buckets**.
+  - Chrome verification on `https://cloud-ids.tgbsri2006.workers.dev/`: `11/11` HTTP `200`, `0` console errors, `0` 404s, Light & Dark modes verified; `POST /api/alerts/206/verdict` without key returns **`HTTP 401`**.
+- **Honest Limitations:**
+  - **Flow-only visibility:** Excludes raw IPs, ports, and packet payloads — explains *which traffic behavior* triggered the alarm, not *who* sent it.
+  - **No raw socket capture in serverless cloud:** Live packet sniffing (`pcap_to_api.py --live`) runs locally only; the cloud demo replays flows via HTTP (`stream_demo.py` or CSV upload).
+  - **Free-tier LLM variability:** Occasional Gemini `HTTP 503`/`429` spikes occur (handled gracefully via `pipeline_trace` without losing detection or D1 storage); local Ollama provides an offline alternative.
+  - **No auto-blocking:** Deliberately human-in-the-loop because flow-only records omit source IPs and automated blocking without human review risks outages.
+  - **Free-tier data notice:** Alert metadata sent to Google AI Studio's free tier may be used to improve Google models; avoid sending sensitive production telemetry.

@@ -1,66 +1,70 @@
 # CLOUD-IDS — Live Demo Walkthrough Script
 
-Use this step-by-step script for your project review / viva demo. Keep `data/sample.csv` ready as the guaranteed fallback.
+Step-by-step script for your project review / viva demo (total: ~6–8 minutes). Live cloud URLs are the primary showstopper; local FastAPI + Streamlit + Ollama serves as the offline backup.
 
 ---
 
 ## 0. Pre-Demo Checklist (5 minutes before)
-- [ ] Run `pytest -v` once to verify everything is green.
-- [ ] Confirm `models/best_model.joblib`, `models/feature_schema.json`, `models/model_metadata.json`, and `data/sample.csv` exist locally.
-- [ ] Start local Ollama (`ollama list` shows `llama3.2:3b`) — or keep the deterministic fallback checkbox ready as backup.
-- [ ] *(Online check)* Open the Hugging Face Space URL and Cloudflare Pages URL in browser tabs.
+- [ ] Confirm all 3 live URLs load cleanly:
+  - **Live Dashboard:** https://cloud-ids.tgbsri2006.workers.dev/
+  - **Scoring Engine (HF Space):** https://huggingface.co/spaces/sriiiii7777/cloud-ids-db
+  - **Showcase Site:** https://awt-sriram.github.io/CLOUD-IDS/
+- [ ] Have your `ANALYST_API_KEY` passcode handy (never display it on screen or in slides).
+- [ ] Confirm `data/sample.csv` exists locally (`S:\PROJECTS\LLM IDS\data\sample.csv`).
+- [ ] Optional offline backup: `python -m pytest -v` (`63` tests) and `ollama list` (`llama3.2:3b`).
 
 ---
 
-## 1. Local Core Demo (5–6 minutes)
+## 1. Live Cloud Stack Demo (4–5 minutes — Primary)
 
-### Terminal 1 — Start FastAPI Backend
+### A. Static Showcase (`https://awt-sriram.github.io/CLOUD-IDS/`)
+1. Briefly walk through the 4-step decoupled architecture (`HF Space → Cloudflare D1 → Workers → Web Dashboard`).
+2. Highlight the **final unseen test metrics** (`314,651` flows, **99.99% recall**, only **8 FN**, **0.86% FPR**, **99.97% ROC-AUC**).
+3. Show the **Global SHAP Importance** and **Binary Confusion Matrix** plots, then click **Live Dashboard**.
+
+### B. Live Alert Console (`https://cloud-ids.tgbsri2006.workers.dev/`)
+1. Show the **5 KPI cards** (`Total Alerts`, `Critical / High`, `Medium / Low`, `Top Attack`, `Measured FPR`) and point out **`310` alerts / `313` total events** (proof of burst folding).
+2. Walk through the charts: **Alerts Over Time** (stacked SVG timeline), **Severity Breakdown**, **Top Attack Families**, and **MITRE Tactics**.
+3. Walk through **Alert `#310` (`FTP - Patator`)** in the 3-step Alert Inspector:
+   - **1. What Was Detected:** `100%` confidence, **`70/100 (flow-only)`** evidence score (honest about missing IPs/ports).
+   - **2. Why It Was Flagged:** SHAP horizontal bars (`raises risk` / `lowers risk`) + curated **`Playbook · T1110`** (`L2 Review`, 3 steps).
+   - **3. AI Report & Next Steps:** Plain-English 5-section report + **6-step `Pipeline Trace`** (`validation → ml_score → shap → mitre_playbook → llm_report → d1_write`) + **`Download .md`** / **`Download .html`** buttons.
+4. Click **`#301 DoS Hulk` (`×3`)** and **`#305 Bot`** to show:
+   - Burst deduplication (`×3`, skipping duplicate Gemini calls).
+   - Graceful degradation (`#305` shows **`llm_report: FAILED`** cleanly on a temporary `HTTP 503` while detection, SHAP, MITRE, and D1 write all succeeded).
+5. Show the **quick filter pills** (`CRITICAL`, `MEDIUM`, **`With AI Report`**) and **Light / Dark mode** toggle.
+
+### C. Protected Analyst Mode (30 seconds)
+1. Click **`Unlock Analyst Mode`**, enter your passcode (stored in `sessionStorage` only — unauthenticated `POST` returns `HTTP 401`).
+2. Mark 1 alert (`Confirm Attack` or `False Positive`) and point out **`Measured FPR`** updating live!
+
+### D. Real-Time Flow Streaming Demo (~75 seconds — Showstopper)
+1. Turn **`Live (10s)`** ON in the dashboard header (note it is **OFF by default**, pauses when the tab is hidden, and auto-stops after **10 minutes** to protect free-tier quotas).
+2. In PowerShell inside `S:\PROJECTS\LLM IDS`, run:
+   ```powershell
+   python capture/stream_demo.py --target hf --interval 5 --limit 15
+   ```
+3. Watch new alerts **pulse at the top of the table**, **`DoS Hulk` fold `×2 → ×3`**, and the **Alerts Over Time** chart climb live. *(Note: `--dry-run` previews the exact 15-flow mix safely without calling the API.)*
+
+### E. Hugging Face Space (`https://huggingface.co/spaces/sriiiii7777/cloud-ids-db`)
+- Show `Single Flow` (mention sparse inputs like `{"test": "ping"}` are rejected cleanly at `< 20%` valid features) and `Batch CSV` (SHAP/Severity/Attack matplotlib charts + `Download JSON`).
+
+---
+
+## 2. Offline Local Core Demo (Optional Backup — 3 minutes)
 ```powershell
+# Terminal 1 — FastAPI backend
 uvicorn api.main:app --reload
-```
-- Open `http://127.0.0.1:8000/health` and show:
-  - `model_loaded: true`, `db_ready: true`, exact feature count and class list (`BENIGN = 0`).
 
-### Terminal 2 — Start Streamlit Dashboard
-```powershell
+# Terminal 2 — Streamlit dashboard
 streamlit run dashboard/app.py
 ```
-1. **Show CSV Replay:**
-   - Open the **CSV Replay** expander, leave source on `data/sample.csv`, chunk size `50`.
-   - Explain that `data/sample.csv` comes from **unseen raw test-split rows** and label columns are stripped before calling `POST /predict/batch`.
-   - Click **Start Replay** and watch the progress bar update chunk by chunk.
-2. **Show KPI Summary & Filters:**
-   - Point out `Total Alerts`, `Critical / High`, `Medium / Low`, `Top Attack Family`, and the attack-family chart.
-   - Filter by `CRITICAL` or `HIGH` to demonstrate indexed SQLite queries (`db/schema.sql`).
-3. **Show SHAP Explainability & MITRE ATT&CK Mapping:**
-   - Select a flagged alert (e.g., `DDoS` or `PortScan`).
-   - Show the **MITRE ATT&CK badge** (e.g., `T1498` / `T1046`) and color-coded SHAP horizontal bar chart (`increases_risk` vs `decreases_risk`, explaining why `BENIGN` flips the risk direction).
-4. **Show Grounded AI Incident Report (Local Ollama):**
-   - Click **Generate AI Incident Report**.
-   - Highlight the **5 fixed Markdown sections**, low temperature (`0.1`), anti-hallucination prompt rules, and the **Grounding check passed** badge verifying no invented IPs or CVEs.
-
----
-
-## 2. Online Zero-Card Stack Demo (2 minutes)
-1. Open the **GitHub Pages showcase** (`site/`) and walk through the architecture diagram and `[PENDING_REAL_METRICS]` → final test metrics.
-2. Open the **Hugging Face Space** (`hf_space/`):
-   - Note that tree-model and SHAP inference run on **CPU** (outside `@spaces.GPU`) with explicit `python_version: 3.11` and **no Ollama**.
-   - Score one attack flow (JSON or small CSV) and confirm `d1_status: written to D1`.
-3. Switch to the **Cloudflare Pages dashboard** (`frontend/`) and click **Refresh**:
-   - Confirm the alert appears via the native `env.DB` Pages Function binding (zero DB credentials in browser, XSS-safe `textContent` rendering).
-
----
-
-## 3. Live Packet Capture Demo (Optional / Backup)
-- **If VM + CICFlowMeter ready:**
-  ```powershell
-  python capture/pcap_to_api.py --csv path\to\vm_flows.csv --source pcap
-  ```
-- **Guaranteed fallback if VM/Npcap isn't available:**
-  ```powershell
-  python capture/pcap_to_api.py --csv data/sample.csv --source replay
-  ```
-- *(Optional viva HTTPS link to local Streamlit + Ollama):*
+- Show `/health`, replay `data/sample.csv`, inspect SHAP + MITRE, and generate an offline **Ollama (`llama3.2:3b`)** incident report with grounding checks (no internet required).
+- Optional temporary HTTPS link to local Streamlit:
   ```powershell
   cloudflared tunnel --url http://localhost:8501
+  ```
+- Optional live local packet capture (requires VM/Npcap + Scapy or Dockerized DistriNet CICFlowMeter):
+  ```powershell
+  python capture/pcap_to_api.py --csv path\to\vm_flows.csv --source pcap
   ```

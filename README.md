@@ -1,6 +1,6 @@
 # CLOUD-IDS — Machine Learning-Based Cloud Intrusion Detection System with LLM-Assisted Incident Reporting
 
-An end-to-end network/cloud intrusion detection system (IDS) built on Windows 11 (16 GB RAM). Phases 1–7 deliver a complete self-contained **local core** (FastAPI + SQLite + Streamlit + SHAP + MITRE ATT&CK + local Ollama), Phases 8–10 add a **zero-card online architecture** (**Hugging Face Spaces** + **Cloudflare D1** + **Cloudflare Pages** + **GitHub Pages**), live packet capture, and optional extensions (Telegram notifier + 1D-CNN benchmark).
+An end-to-end network/cloud intrusion detection system (IDS) built on Windows 11 (16 GB RAM). Phases 1–7 deliver a self-contained **local core** (FastAPI + SQLite + Streamlit + SHAP + MITRE ATT&CK + local Ollama), Phases 8–10 add a **zero-card online architecture** (**Hugging Face Spaces** + **Cloudflare D1** + **Cloudflare Workers** + **GitHub Pages**), and Wave 1 adds production-minded L1 SOC workflows (**input-completeness guard**, **curated MITRE playbooks**, **5-minute burst deduplication**, **per-alert pipeline traces**, **passcode-protected analyst verdicts with live FPR**, **`.md`/`.html` report exports**, **prompt-injection tests**, **`Live (10s)` auto-polling + SVG timeline**, and a **live flow streamer**).
 
 See [docs/blueprint.md](docs/blueprint.md), [docs/demo_script.md](docs/demo_script.md), and [docs/report_notes.md](docs/report_notes.md) for full details.
 
@@ -9,18 +9,25 @@ See [docs/blueprint.md](docs/blueprint.md), [docs/demo_script.md](docs/demo_scri
 ## Online Architecture & Live Links
 
 ```text
-Hugging Face Space (ML + SHAP on CPU) ──(HTTPS 443 / D1 REST API)──▶ Cloudflare D1
-                                                                          ▲
-Cloudflare Pages Frontend ◀──(Native D1 Binding)── Pages Functions ───────┘
+Live Stream / CSV / Single Flow
+              │
+              ▼
+Hugging Face Space (XGBoost + TreeSHAP + MITRE + Playbooks + Gemini on CPU)
+              │  (HTTPS 443 / parameterized D1 REST API + burst dedup)
+              ▼
+        Cloudflare D1 (cloud-ids-db — 15 columns, indexed)
+              ▲
+              │  (Native env.DB binding — zero credentials in browser)
+Cloudflare Workers + Static Assets ──▶ Live SOC Dashboard (Light/Dark, Live 10s)
 ```
 
 *(**GitHub Pages** hosts `site/` as the static academic showcase linking to both live apps — zero secrets.)*
 
 | Platform | Role | Live URL |
 |---|---|---|
-| **Hugging Face Spaces** | Online ML + SHAP engine (`hf_space/`, Gradio ZeroGPU, CPU-only) | https://huggingface.co/spaces/sriiiii7777/cloud-ids-db |
+| **Hugging Face Spaces** | Online ML + SHAP + Gemini engine (`hf_space/`, Gradio `6.34.0`, Python `3.12`, CPU-only outside `@spaces.GPU`) | https://huggingface.co/spaces/sriiiii7777/cloud-ids-db |
 | **Cloudflare D1** | Serverless SQLite alert DB reusing `db/schema.sql` (`cloud-ids-db`) | _Internal binding / REST API_ |
-| **Cloudflare Workers** | Live web dashboard (`frontend/` + native D1 binding) | https://cloud-ids.tgbsri2006.workers.dev/ |
+| **Cloudflare Workers** | Live SOC dashboard (`frontend/`, native `env.DB` binding, `ANALYST_API_KEY` verdict lock) | https://cloud-ids.tgbsri2006.workers.dev/ |
 | **GitHub Pages** | Static showcase & metrics site (`site/`, zero secrets) | https://awt-sriram.github.io/CLOUD-IDS/ |
 
 ---
@@ -52,8 +59,8 @@ pip install -r requirements.txt
 # 3. Optional: copy env template
 copy .env.example .env
 
-# 4. Run full offline test suite (no dataset, model, Ollama, or D1 required)
-pytest -v
+# 4. Run full offline test suite (63 tests — no dataset, model, Ollama, or D1 required)
+python -m pytest -v
 ```
 
 ### Data & Training Workflow (Notebooks 01–04)
@@ -76,6 +83,18 @@ ollama pull llama3.2:3b
 
 # Optional temporary HTTPS demo link to the local viva stack
 cloudflared tunnel --url http://localhost:8501
+```
+
+### Live Flow Streaming Demo (HF Space or Local API)
+```powershell
+# Preview the curated 15-flow mix (benign + diverse attacks + intentional repeats)
+python capture/stream_demo.py --dry-run
+
+# Stream live to HF Space every 5s (triggers burst folding x2 -> x3 & skips duplicate Gemini calls)
+python capture/stream_demo.py --target hf --interval 5 --limit 15
+
+# Stream live to local FastAPI
+python capture/stream_demo.py --target local --interval 2 --limit 15
 ```
 
 ### Live Packet Capture & Guaranteed Replay Fallback
@@ -113,26 +132,30 @@ CLOUD-IDS/
 ├── README.md                  # Setup guide, architecture, and live links
 ├── .env.example               # Local & optional integration env placeholders (no secrets)
 ├── .github/workflows/         # CI pytest + GitHub Pages deploy for site/
-├── db/schema.sql              # Shared SQLite / Cloudflare D1 schema + indexes
+├── db/
+│   ├── schema.sql             # Shared SQLite / Cloudflare D1 schema + indexes (15 columns)
+│   └── migrate_wave1.sql      # Additive non-destructive migration for existing DBs
 ├── docs/                      # Blueprint, demo script, and report notes
 ├── src/
-│   ├── preprocess.py          # Shared cleaning, median imputation & feature ordering
+│   ├── preprocess.py          # Shared cleaning, median imputation & input-completeness guard
 │   ├── explain.py             # Shared CPU-safe SHAP TreeExplainer helper
-│   └── mitre.py               # Static MITRE ATT&CK technique lookup
+│   ├── mitre.py               # Static MITRE ATT&CK technique lookup
+│   └── playbooks.py           # Curated deterministic MITRE remediation playbooks
 ├── api/
-│   ├── main.py                # Local FastAPI scoring, alerts & report endpoints
-│   ├── database.py            # Thread-safe SQLite layer reusing db/schema.sql
+│   ├── main.py                # Local FastAPI scoring, alerts, verdicts & report endpoints
+│   ├── database.py            # Thread-safe SQLite layer + burst dedup + live FPR stats
 │   ├── severity.py            # Shared severity tier classifier
-│   ├── reporter.py            # Local Ollama fixed-template reporter + grounding checks
-│   ├── d1_client.py           # Parameterized Cloudflare D1 HTTPS REST client
+│   ├── reporter.py            # Local Ollama fixed-template reporter + grounding/injection checks
+│   ├── gemini_reporter.py     # Opt-in Gemini REST API reporter (HTTPS 443, x-goog-api-key)
+│   ├── d1_client.py           # Parameterized Cloudflare D1 HTTPS REST client + burst dedup
 │   └── notifier.py            # Optional Telegram notifier (HIGH/CRITICAL only)
 ├── dashboard/                 # Local Streamlit UI + httpx API client + CSV replay
-├── hf_space/                  # Standalone Gradio ZeroGPU Space (CPU SHAP-only + D1 REST)
-├── frontend/                  # Cloudflare Pages dashboard + native D1 Functions
+├── hf_space/                  # Standalone Gradio ZeroGPU Space (CPU SHAP + plots + Gemini + D1)
+├── frontend/                  # Cloudflare Workers SOC dashboard + native D1 APIs + verdict lock
 ├── site/                      # Static GitHub Pages academic showcase (zero secrets)
-├── capture/                   # PCAP / live / CICFlowMeter CSV-to-API pipeline
+├── capture/                   # Live stream demo + PCAP / CICFlowMeter CSV-to-API pipeline
 ├── notebooks/                 # 01 clean, 02 ML, 03 SHAP/test eval, 04 optional 1D-CNN
-└── tests/                     # Offline automated pytest suite
+└── tests/                     # 63 offline automated pytest tests (incl. prompt-injection suite)
 ```
 
 ---
@@ -145,4 +168,8 @@ CLOUD-IDS/
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local Ollama endpoint |
 | `OLLAMA_MODEL` | `llama3.2:3b` | Local Ollama model (16 GB RAM friendly) |
 | `CF_ACCOUNT_ID` / `CF_D1_DATABASE_ID` / `CF_API_TOKEN` | _(unset)_ | Cloudflare D1 REST write secrets (HF Space Secrets) |
+| `GEMINI_API_KEY` | _(unset)_ | Optional free Google AI Studio key for live AI reports (HF Space Secrets) |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Optional Gemini model override |
+| `GEMINI_MAX_REPORTS_PER_BATCH` | `5` | Max `HIGH`/`CRITICAL` AI reports generated per CSV upload |
+| `ANALYST_API_KEY` | _(unset)_ | Cloudflare Worker secret protecting `POST /api/alerts/:id/verdict` (`HTTP 401`) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | _(unset)_ | Optional Telegram alerts for `HIGH`/`CRITICAL` |
