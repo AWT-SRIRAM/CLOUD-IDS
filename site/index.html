@@ -61,7 +61,7 @@
       <p class="lead">
         End-to-end network intrusion detection trained on <strong>2.10M</strong> Distrinet corrected CICIDS2017 flows,
         explained per alert with <strong>SHAP</strong> and <strong>MITRE ATT&amp;CK</strong>, and paired with grounded
-        local <strong>Ollama</strong> incident reporting.
+        <strong>Gemini</strong> (cloud) and <strong>Ollama</strong> (local) incident reporting.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://cloud-ids.tgbsri2006.workers.dev/" target="_blank" rel="noopener noreferrer">
@@ -87,7 +87,7 @@
         <div class="arch-node">
           <span class="arch-step">01 · Detect &amp; Explain</span>
           <strong>Hugging Face Space</strong>
-          <p>Python XGBoost + CPU SHAP inference (outside ZeroGPU quota). Writes attacks over HTTPS 443.</p>
+          <p>Python XGBoost + CPU SHAP + MITRE + optional Gemini reports (outside ZeroGPU quota). Writes over HTTPS 443.</p>
         </div>
         <div class="arch-arrow" aria-hidden="true">→</div>
         <div class="arch-node">
@@ -201,11 +201,11 @@
         </div>
         <div class="highlight">
           <strong>Grounded LLM Reports</strong>
-          <p>On-demand local Ollama (<code>temperature=0.1</code>) fixed 5-section reports with automated checks for missing sections and hallucinated IPv4/CVE strings.</p>
+          <p>On-demand Gemini (cloud) and local Ollama (<code>temperature=0.1</code>) fixed 5-section reports with automated checks for missing sections and hallucinated IPv4/CVE strings.</p>
         </div>
         <div class="highlight">
           <strong>Zero-Card Deployment</strong>
-          <p>Parameterized D1 REST writes, native Worker bindings, clamped pagination, XSS-safe DOM rendering, and 44/44 passing offline CI tests.</p>
+          <p>Parameterized D1 REST writes, native Worker bindings, clamped pagination, XSS-safe DOM rendering, and 48/48 passing offline CI tests.</p>
         </div>
       </div>
     </section>
