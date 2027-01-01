@@ -362,7 +362,9 @@ function renderTableRows() {
     td.className = "muted empty-cell";
     td.textContent = query
       ? "No alerts on this page match your search."
-      : "No alerts found matching the selected severity filter.";
+      : document.getElementById("llm-only-toggle").checked
+        ? "No alerts with AI incident reports match the selected filters."
+        : "No alerts found matching the selected severity filter.";
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -473,12 +475,16 @@ async function loadStats() {
 
 async function loadAlerts() {
   const severity = document.getElementById("severity-select").value;
+  const llmOnly = document.getElementById("llm-only-toggle").checked;
   const params = new URLSearchParams({
     limit: String(PAGE_SIZE),
     offset: String(state.offset),
   });
   if (severity && severity !== "ALL") {
     params.set("severity", severity);
+  }
+  if (llmOnly) {
+    params.set("has_report", "1");
   }
   const resp = await fetch(`/api/alerts?${params.toString()}`, { cache: "no-store" });
   if (!resp.ok) throw new Error(`/api/alerts returned HTTP ${resp.status}`);
@@ -517,6 +523,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("refresh-btn").addEventListener("click", refreshAll);
   document.getElementById("search-input").addEventListener("input", renderTableRows);
   document.getElementById("severity-select").addEventListener("change", () => {
+    state.offset = 0;
+    state.selectedId = null;
+    loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));
+  });
+  document.getElementById("llm-only-toggle").addEventListener("change", () => {
     state.offset = 0;
     state.selectedId = null;
     loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));

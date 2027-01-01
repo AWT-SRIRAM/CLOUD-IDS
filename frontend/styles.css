@@ -657,6 +657,45 @@ select {
   font-size: 0.84rem;
   cursor: pointer;
 }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.4rem 0.72rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.toggle-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.toggle-pill input {
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.toggle-pill:has(input:checked) {
+  background: var(--low-bg);
+  border-color: var(--primary);
+  color: var(--low-text);
+}
+.toggle-pill:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
 
 .table-wrap {
   overflow-x: auto;

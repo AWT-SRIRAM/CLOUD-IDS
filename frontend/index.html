@@ -169,6 +169,10 @@
             <input id="search-input" type="search" placeholder="Search label, ID, source…" autocomplete="off" />
           </div>
           <div class="filters">
+            <label class="toggle-pill" for="llm-only-toggle" title="Show only alerts that have an AI incident report">
+              <input id="llm-only-toggle" type="checkbox" />
+              <span>LLM Reports Only</span>
+            </label>
             <label for="severity-select" class="sr-only">Filter severity</label>
             <select id="severity-select">
               <option value="ALL">All severities</option>

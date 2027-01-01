@@ -34,25 +34,28 @@ export async function onRequestGet({ request, env }) {
 
   const severityParam = (url.searchParams.get("severity") || "").trim().toUpperCase();
   const hasSeverity = severityParam && severityParam !== "ALL" && ALLOWED_SEVERITIES.has(severityParam);
+  const hasReportParam = (url.searchParams.get("has_report") || "").trim().toLowerCase();
+  const hasReportOnly = hasReportParam === "1" || hasReportParam === "true";
+
+  const conditions = [];
+  const binds = [];
+  if (hasSeverity) {
+    conditions.push("severity = ?");
+    binds.push(severityParam);
+  }
+  if (hasReportOnly) {
+    conditions.push("report_text IS NOT NULL AND TRIM(report_text) != ''");
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
   try {
-    let stmt;
-    if (hasSeverity) {
-      stmt = env.DB.prepare(
-        `SELECT id, created_at, source, predicted_label, confidence, severity, shap_json, report_text
-         FROM alerts
-         WHERE severity = ?
-         ORDER BY created_at DESC, id DESC
-         LIMIT ? OFFSET ?`
-      ).bind(severityParam, limit, offset);
-    } else {
-      stmt = env.DB.prepare(
-        `SELECT id, created_at, source, predicted_label, confidence, severity, shap_json, report_text
-         FROM alerts
-         ORDER BY created_at DESC, id DESC
-         LIMIT ? OFFSET ?`
-      ).bind(limit, offset);
-    }
+    const stmt = env.DB.prepare(
+      `SELECT id, created_at, source, predicted_label, confidence, severity, shap_json, report_text
+       FROM alerts
+       ${whereClause}
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`
+    ).bind(...binds, limit, offset);
 
     const { results = [] } = await stmt.all();
     const alerts = results.map((row) => ({
