@@ -57,7 +57,7 @@ else:
 if str(IMPORT_ROOT) not in sys.path:
     sys.path.insert(0, str(IMPORT_ROOT))
 
-from api.d1_client import insert_alert_d1, is_d1_configured  # noqa: E402
+from api.d1_client import find_recent_alert_d1, insert_alert_d1, is_d1_configured  # noqa: E402
 from api.gemini_reporter import (  # noqa: E402
     generate_gemini_report,
     get_max_batch_reports,
@@ -169,7 +169,22 @@ def _score_dataframe(
         d1_status = "skipped (BENIGN)"
 
         if is_attack:
-            if not gemini_ready:
+            known_recent_id: int | None = None
+            is_burst_duplicate = False
+            if is_d1_configured():
+                recent = find_recent_alert_d1(
+                    predicted_label=label,
+                    severity=severity,
+                    source=source,
+                )
+                if recent["ok"] and recent["alert_id"] is not None:
+                    known_recent_id = int(recent["alert_id"])
+                    is_burst_duplicate = True
+
+            if is_burst_duplicate:
+                report_status = "skipped (burst duplicate)"
+                trace.append({"step": "llm_report", "status": "SKIPPED", "detail": "burst duplicate"})
+            elif not gemini_ready:
                 report_status = "skipped (off)"
                 trace.append({"step": "llm_report", "status": "SKIPPED", "detail": "not configured"})
             elif llm_severities is not None and severity not in llm_severities:
@@ -222,6 +237,7 @@ def _score_dataframe(
                 report_text=report_text,
                 evidence_score=completeness["evidence_score"],
                 pipeline_trace=trace,
+                known_recent_id=known_recent_id,
             )
             if d1_res["ok"]:
                 if d1_res.get("folded"):

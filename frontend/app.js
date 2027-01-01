@@ -4,6 +4,9 @@
 const SEVERITY_CLASSES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]);
 const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"];
 const PAGE_SIZE = 25;
+const LIVE_POLL_MS = 10_000;
+const LIVE_MAX_MS = 10 * 60 * 1000; // Auto-stop after 10 min to protect Workers/D1 quota
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 const MITRE_RULES = [
   ["heartbleed", { id: "T1552", tactic: "Credential Access", url: "https://attack.mitre.org/techniques/T1552/" }],
@@ -99,6 +102,13 @@ const state = {
   selectedAlert: null,
   loadedAlerts: [],
   totalAlerts: 0,
+  hasLoadedOnce: false,
+  seenVersions: new Map(),
+  highlightedIds: new Set(),
+  liveActive: false,
+  liveStartedAt: 0,
+  liveTimerId: null,
+  liveTickId: null,
 };
 
 function getAnalystKey() {
@@ -384,6 +394,179 @@ function normalizeShapBullet(lineText) {
   const sign = sv >= 0 ? "+" : "";
   const effect = m[4] === "decreases_risk" ? "lowers risk" : "raises risk";
   return `**${feat}:** \`${valText}\` — ${effect} (impact \`${sign}${sv.toFixed(2)}\`)`;
+}
+
+function syncQuickPills() {
+  const sev = document.getElementById("severity-select").value;
+  const aiOnly = document.getElementById("llm-only-toggle").checked;
+  for (const pill of document.querySelectorAll(".filter-pill")) {
+    const mode = pill.getAttribute("data-pill");
+    const active =
+      (mode === "AI" && aiOnly) ||
+      (mode === "ALL" && !aiOnly && (!sev || sev === "ALL")) ||
+      (mode !== "AI" && mode !== "ALL" && !aiOnly && sev === mode);
+    pill.classList.toggle("is-active", active);
+  }
+}
+
+function makeSvgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+function renderTimeline(timeline) {
+  const wrap = document.getElementById("timeline-chart");
+  wrap.textContent = "";
+  if (!Array.isArray(timeline) || timeline.length === 0) {
+    const p = document.createElement("p");
+    p.className = "muted small";
+    p.textContent = "No timeline data yet.";
+    wrap.appendChild(p);
+    return;
+  }
+
+  const width = 920;
+  const height = 185;
+  const padL = 38;
+  const padR = 16;
+  const padT = 14;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const maxTotal = Math.max(...timeline.map((d) => Number(d.total || 0)), 1);
+  const yMax = Math.ceil(maxTotal * 1.15);
+
+  const svg = makeSvgEl("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    class: "timeline-svg",
+    role: "img",
+    "aria-label": "Alerts over time stacked by severity",
+  });
+
+  // Horizontal gridlines & Y ticks
+  const steps = Math.min(4, yMax);
+  for (let i = 0; i <= steps; i++) {
+    const frac = steps === 0 ? 0 : i / steps;
+    const val = Math.round(yMax * frac);
+    const y = padT + plotH - frac * plotH;
+    svg.appendChild(makeSvgEl("line", { x1: padL, y1: y, x2: width - padR, y2: y, class: "tl-grid" }));
+    const lbl = makeSvgEl("text", { x: padL - 8, y: y + 4, "text-anchor": "end", class: "tl-axis" });
+    lbl.textContent = String(val);
+    svg.appendChild(lbl);
+  }
+
+  const slotW = plotW / timeline.length;
+  const barW = Math.max(8, Math.min(34, slotW * 0.62));
+  const stackOrder = [
+    ["INFO", "tl-info"],
+    ["LOW", "tl-low"],
+    ["MEDIUM", "tl-med"],
+    ["HIGH", "tl-high"],
+    ["CRITICAL", "tl-crit"],
+  ];
+
+  timeline.forEach((d, idx) => {
+    const cx = padL + idx * slotW + slotW / 2;
+    const x = cx - barW / 2;
+    let yCursor = padT + plotH;
+
+    const g = makeSvgEl("g", {});
+    const tip = makeSvgEl("title", {});
+    tip.textContent =
+      `${d.bucket} UTC — ${d.total} alert(s) ` +
+      `(CRIT: ${d.CRITICAL || 0}, HIGH: ${d.HIGH || 0}, MED: ${d.MEDIUM || 0}, LOW: ${d.LOW || 0})`;
+    g.appendChild(tip);
+
+    for (const [sevKey, cls] of stackOrder) {
+      const cnt = Number(d[sevKey] || 0);
+      if (cnt <= 0) continue;
+      const h = Math.max(2, (cnt / yMax) * plotH);
+      yCursor -= h;
+      g.appendChild(makeSvgEl("rect", { x: x.toFixed(1), y: yCursor.toFixed(1), width: barW.toFixed(1), height: h.toFixed(1), rx: 2, class: cls }));
+    }
+    svg.appendChild(g);
+
+    const showLabel =
+      timeline.length <= 8 || idx === 0 || idx === timeline.length - 1 || idx === Math.floor(timeline.length / 2);
+    if (showLabel) {
+      const shortTime = String(d.bucket || "").slice(5); // MM-DD HH:MM
+      const t = makeSvgEl("text", { x: cx.toFixed(1), y: height - 10, "text-anchor": "middle", class: "tl-axis" });
+      t.textContent = shortTime;
+      svg.appendChild(t);
+    }
+  });
+
+  wrap.appendChild(svg);
+}
+
+function updateLiveButtonUI(note) {
+  const btn = document.getElementById("live-toggle-btn");
+  const label = document.getElementById("live-toggle-label");
+  if (!btn || !label) return;
+  btn.setAttribute("aria-pressed", state.liveActive ? "true" : "false");
+  btn.classList.toggle("is-live", state.liveActive);
+  if (note) {
+    label.textContent = note;
+    return;
+  }
+  if (!state.liveActive) {
+    label.textContent = "Live (10s)";
+    return;
+  }
+  if (document.hidden) {
+    label.textContent = "Live (paused)";
+    return;
+  }
+  const remSec = Math.max(0, Math.ceil((LIVE_MAX_MS - (Date.now() - state.liveStartedAt)) / 1000));
+  const mm = Math.floor(remSec / 60);
+  const ss = String(remSec % 60).padStart(2, "0");
+  label.textContent = `Live · ${mm}:${ss}`;
+}
+
+function stopLivePolling(note) {
+  state.liveActive = false;
+  if (state.liveTimerId !== null) {
+    clearInterval(state.liveTimerId);
+    state.liveTimerId = null;
+  }
+  if (state.liveTickId !== null) {
+    clearInterval(state.liveTickId);
+    state.liveTickId = null;
+  }
+  updateLiveButtonUI(note || "Live (10s)");
+}
+
+function startLivePolling() {
+  stopLivePolling();
+  state.liveActive = true;
+  state.liveStartedAt = Date.now();
+  updateLiveButtonUI();
+  refreshAll();
+
+  state.liveTimerId = setInterval(() => {
+    if (!state.liveActive) return;
+    if (Date.now() - state.liveStartedAt >= LIVE_MAX_MS) {
+      stopLivePolling("Stopped (10m)");
+      return;
+    }
+    if (document.hidden) {
+      updateLiveButtonUI();
+      return;
+    }
+    refreshAll();
+  }, LIVE_POLL_MS);
+
+  state.liveTickId = setInterval(() => {
+    if (!state.liveActive) return;
+    if (Date.now() - state.liveStartedAt >= LIVE_MAX_MS) {
+      stopLivePolling("Stopped (10m)");
+      return;
+    }
+    updateLiveButtonUI();
+  }, 1000);
 }
 
 function renderDistribution(containerId, entries, total, useSeverityColors) {
@@ -728,6 +911,9 @@ function renderTableRows() {
     if (alert.id === state.selectedId) {
       tr.classList.add("row-selected");
     }
+    if (state.highlightedIds.has(alert.id)) {
+      tr.classList.add("row-new-pulse");
+    }
     tr.addEventListener("click", () => renderDetail(alert));
 
     const tdId = document.createElement("td");
@@ -854,11 +1040,25 @@ async function loadStats() {
     .slice(0, 6)
     .map(([k, v]) => [k, Number(v || 0)]);
   renderDistribution("label-chart", lblEntries, total, false);
+
+  const tacticCounts = new Map();
+  for (const [label, count] of Object.entries(byLbl)) {
+    const m = mapMitre(label);
+    const tactic = m ? m.tactic : "Unmapped";
+    tacticCounts.set(tactic, (tacticCounts.get(tactic) || 0) + Number(count || 0));
+  }
+  const tacticEntries = Array.from(tacticCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  renderDistribution("tactic-chart", tacticEntries, total, false);
+
+  renderTimeline(stats.timeline || []);
 }
 
 async function loadAlerts() {
   const severity = document.getElementById("severity-select").value;
   const llmOnly = document.getElementById("llm-only-toggle").checked;
+  syncQuickPills();
   const params = new URLSearchParams({
     limit: String(PAGE_SIZE),
     offset: String(state.offset),
@@ -873,11 +1073,39 @@ async function loadAlerts() {
   if (!resp.ok) throw new Error(`/api/alerts returned HTTP ${resp.status}`);
   const data = await resp.json();
   const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+
+  // Track brand-new or newly folded burst rows so they pulse smoothly on refresh
+  const nextHighlighted = new Set();
+  if (state.hasLoadedOnce) {
+    for (const a of alerts) {
+      const prev = state.seenVersions.get(a.id);
+      const rpt = Number(a.repeat_count || 1);
+      if (!prev || rpt > prev.repeat_count || (a.last_seen_at && a.last_seen_at !== prev.last_seen_at)) {
+        nextHighlighted.add(a.id);
+      }
+    }
+  }
+  for (const a of alerts) {
+    state.seenVersions.set(a.id, {
+      repeat_count: Number(a.repeat_count || 1),
+      last_seen_at: a.last_seen_at || a.created_at || "",
+    });
+  }
+  state.hasLoadedOnce = true;
+  state.highlightedIds = nextHighlighted;
   state.loadedAlerts = alerts;
   state.lastBatchCount = alerts.length;
 
   renderTableRows();
   updatePager();
+  if (nextHighlighted.size > 0) {
+    setTimeout(() => {
+      state.highlightedIds.clear();
+      for (const row of document.querySelectorAll("tr.row-new-pulse")) {
+        row.classList.remove("row-new-pulse");
+      }
+    }, 3500);
+  }
 
   // Auto-select the newest alert that has an AI incident report so visitors
   // immediately see both SHAP evidence and a live Gemini report on first load.
@@ -920,18 +1148,50 @@ document.addEventListener("DOMContentLoaded", () => {
   setTheme(initialTheme);
 
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
+  document.getElementById("live-toggle-btn").addEventListener("click", () => {
+    if (state.liveActive) {
+      stopLivePolling();
+    } else {
+      startLivePolling();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (state.liveActive) {
+      updateLiveButtonUI();
+    }
+  });
   document.getElementById("refresh-btn").addEventListener("click", refreshAll);
   document.getElementById("search-input").addEventListener("input", renderTableRows);
   document.getElementById("severity-select").addEventListener("change", () => {
     state.offset = 0;
     state.selectedId = null;
+    syncQuickPills();
     loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));
   });
   document.getElementById("llm-only-toggle").addEventListener("change", () => {
     state.offset = 0;
     state.selectedId = null;
+    syncQuickPills();
     loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));
   });
+  for (const pill of document.querySelectorAll(".filter-pill")) {
+    pill.addEventListener("click", () => {
+      const mode = pill.getAttribute("data-pill");
+      const sevSel = document.getElementById("severity-select");
+      const aiChk = document.getElementById("llm-only-toggle");
+      if (mode === "AI") {
+        sevSel.value = "ALL";
+        aiChk.checked = true;
+      } else {
+        aiChk.checked = false;
+        sevSel.value = mode || "ALL";
+      }
+      state.offset = 0;
+      state.selectedId = null;
+      syncQuickPills();
+      loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));
+    });
+  }
   document.getElementById("prev-page").addEventListener("click", () => {
     state.offset = Math.max(0, state.offset - PAGE_SIZE);
     loadAlerts().catch((err) => showBanner(`Failed to load page: ${err.message}`));

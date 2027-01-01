@@ -64,6 +64,10 @@
         <a class="btn btn-secondary" href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">
           Score Flows
         </a>
+        <button id="live-toggle-btn" class="btn btn-live" type="button" aria-pressed="false" title="Auto-refresh every 10s (pauses in hidden tabs, stops after 10 min)">
+          <span class="btn-live-dot" aria-hidden="true"></span>
+          <span id="live-toggle-label">Live (10s)</span>
+        </button>
         <button id="refresh-btn" class="btn btn-primary" type="button">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="23 4 23 10 17 10"/>
@@ -105,7 +109,22 @@
       </article>
     </section>
 
-    <section class="charts-grid" aria-label="Alert distribution">
+    <section class="panel timeline-panel" aria-label="Alerts over time">
+      <div class="panel-header compact">
+        <h2>Alerts Over Time</h2>
+        <div class="shap-legend">
+          <span class="legend-item"><span class="legend-dot dot-crit"></span>Critical</span>
+          <span class="legend-item"><span class="legend-dot dot-high"></span>High</span>
+          <span class="legend-item"><span class="legend-dot dot-med"></span>Medium</span>
+          <span class="legend-item"><span class="legend-dot dot-low"></span>Low</span>
+        </div>
+      </div>
+      <div id="timeline-chart" class="timeline-wrap">
+        <p class="muted small">Loading timeline…</p>
+      </div>
+    </section>
+
+    <section class="charts-grid charts-grid-3" aria-label="Alert distribution">
       <article class="panel chart-panel">
         <div class="panel-header compact">
           <h2>Severity Breakdown</h2>
@@ -120,6 +139,15 @@
           <h2>Top Attack Families</h2>
         </div>
         <div id="label-chart" class="dist-list">
+          <p class="muted small">Loading…</p>
+        </div>
+      </article>
+
+      <article class="panel chart-panel">
+        <div class="panel-header compact">
+          <h2>MITRE Tactics</h2>
+        </div>
+        <div id="tactic-chart" class="dist-list">
           <p class="muted small">Loading…</p>
         </div>
       </article>
@@ -220,6 +248,14 @@
             </select>
           </div>
         </div>
+      </div>
+
+      <div class="quick-pills" role="group" aria-label="Quick filters">
+        <button class="filter-pill is-active" type="button" data-pill="ALL">All</button>
+        <button class="filter-pill pill-crit" type="button" data-pill="CRITICAL">CRITICAL</button>
+        <button class="filter-pill pill-high" type="button" data-pill="HIGH">HIGH</button>
+        <button class="filter-pill pill-med" type="button" data-pill="MEDIUM">MEDIUM</button>
+        <button class="filter-pill pill-ai" type="button" data-pill="AI">With AI Report</button>
       </div>
 
       <div class="table-wrap">

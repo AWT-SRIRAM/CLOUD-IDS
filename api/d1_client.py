@@ -95,6 +95,52 @@ def _post_d1_query(
     return True, None, body
 
 
+def find_recent_alert_d1(
+    *,
+    predicted_label: str,
+    severity: str,
+    source: str = "hf_space",
+    dedup_window_seconds: int = DEFAULT_DEDUP_WINDOW_SECONDS,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Check if an identical alert already exists within the dedup window.
+
+    Returns {ok, skipped, alert_id, repeat_count, error} so callers can skip
+    redundant Gemini API calls when a burst duplicate will simply be folded.
+    """
+    cfg = get_d1_config()
+    if not (cfg["account_id"] and cfg["database_id"] and cfg["api_token"]) or dedup_window_seconds <= 0:
+        return {"ok": False, "skipped": True, "alert_id": None, "repeat_count": 0, "error": None}
+
+    url = build_d1_query_url(cfg["account_id"], cfg["database_id"])
+    headers = {
+        "Authorization": f"Bearer {cfg['api_token']}",
+        "Content-Type": "application/json",
+    }
+    modifier = f"-{int(dedup_window_seconds)} seconds"
+    ok, err, body = _post_d1_query(
+        url=url,
+        headers=headers,
+        sql=D1_FIND_RECENT_ALERT_SQL,
+        params=[str(source), str(predicted_label), str(severity), modifier],
+        timeout=timeout,
+    )
+    if not ok:
+        return {"ok": False, "skipped": False, "alert_id": None, "repeat_count": 0, "error": err}
+
+    results = (body or {}).get("result") or []
+    rows = results[0].get("results") if results and isinstance(results[0], dict) else []
+    if rows and rows[0].get("id") is not None:
+        return {
+            "ok": True,
+            "skipped": False,
+            "alert_id": int(rows[0]["id"]),
+            "repeat_count": int(rows[0].get("repeat_count") or 1),
+            "error": None,
+        }
+    return {"ok": True, "skipped": False, "alert_id": None, "repeat_count": 0, "error": None}
+
+
 def insert_alert_d1(
     *,
     predicted_label: str,
@@ -106,6 +152,7 @@ def insert_alert_d1(
     evidence_score: int | None = None,
     pipeline_trace: list[dict[str, Any]] | None = None,
     dedup_window_seconds: int = DEFAULT_DEDUP_WINDOW_SECONDS,
+    known_recent_id: int | None = None,
     timeout: float = 15.0,
 ) -> dict[str, Any]:
     """Persist a flagged alert to Cloudflare D1 (folding duplicates in a 5-min window).
@@ -131,7 +178,8 @@ def insert_alert_d1(
     }
     trace_json = json.dumps(pipeline_trace) if pipeline_trace is not None else None
 
-    if dedup_window_seconds > 0:
+    target_fold_id = known_recent_id
+    if target_fold_id is None and dedup_window_seconds > 0:
         modifier = f"-{int(dedup_window_seconds)} seconds"
         ok, err, body = _post_d1_query(
             url=url,
@@ -151,30 +199,31 @@ def insert_alert_d1(
             }
         results = (body or {}).get("result") or []
         rows = results[0].get("results") if results and isinstance(results[0], dict) else []
-        if rows:
-            existing_id = rows[0].get("id")
-            if existing_id is not None:
-                f_ok, f_err, f_body = _post_d1_query(
-                    url=url,
-                    headers=headers,
-                    sql=D1_FOLD_ALERT_SQL,
-                    params=[
-                        float(confidence),
-                        report_text,
-                        evidence_score,
-                        trace_json,
-                        int(existing_id),
-                    ],
-                    timeout=timeout,
-                )
-                return {
-                    "ok": f_ok,
-                    "skipped": False,
-                    "folded": bool(f_ok),
-                    "alert_id": int(existing_id) if f_ok else None,
-                    "error": f_err,
-                    "data": f_body,
-                }
+        if rows and rows[0].get("id") is not None:
+            target_fold_id = int(rows[0]["id"])
+
+    if target_fold_id is not None:
+        f_ok, f_err, f_body = _post_d1_query(
+            url=url,
+            headers=headers,
+            sql=D1_FOLD_ALERT_SQL,
+            params=[
+                float(confidence),
+                report_text,
+                evidence_score,
+                trace_json,
+                int(target_fold_id),
+            ],
+            timeout=timeout,
+        )
+        return {
+            "ok": f_ok,
+            "skipped": False,
+            "folded": bool(f_ok),
+            "alert_id": int(target_fold_id) if f_ok else None,
+            "error": f_err,
+            "data": f_body,
+        }
 
     ok, err, body = _post_d1_query(
         url=url,

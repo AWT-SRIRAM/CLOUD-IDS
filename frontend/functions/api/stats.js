@@ -1,5 +1,6 @@
 // Cloudflare Pages Function: GET /api/stats
-// Returns aggregate counts, total folded occurrences, live FPR, and MTTT.
+// Returns aggregate counts, total folded occurrences, live FPR, MTTT,
+// and minute-bucketed severity timeline for the Alerts-over-Time SVG chart.
 
 export async function onRequestGet({ env }) {
   if (!env || !env.DB) {
@@ -25,6 +26,15 @@ export async function onRequestGet({ env }) {
     const triageRow = await env.DB.prepare(
       "SELECT AVG(MAX(0.0, (julianday(verdict_at) - julianday(created_at)) * 86400.0)) AS avg_sec FROM alerts WHERE verdict_at IS NOT NULL"
     ).first();
+    const timelineRes = await env.DB.prepare(
+      `SELECT substr(COALESCE(last_seen_at, created_at), 1, 16) AS bucket,
+              severity,
+              COUNT(*) AS cnt
+       FROM alerts
+       GROUP BY bucket, severity
+       ORDER BY bucket DESC
+       LIMIT 120`
+    ).all();
 
     const bySeverity = {};
     for (const row of sevRes.results || []) {
@@ -48,6 +58,26 @@ export async function onRequestGet({ env }) {
         ? Number(Number(triageRow.avg_sec).toFixed(1))
         : null;
 
+    // Group minute buckets into chronological array (up to latest 24 buckets)
+    const bucketMap = new Map();
+    for (const row of timelineRes.results || []) {
+      const b = String(row.bucket || "");
+      if (!b) continue;
+      if (!bucketMap.has(b)) {
+        bucketMap.set(b, { bucket: b, total: 0, CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 });
+      }
+      const entry = bucketMap.get(b);
+      const sev = String(row.severity || "INFO").toUpperCase();
+      const cnt = Number(row.cnt || 0);
+      if (sev in entry) {
+        entry[sev] += cnt;
+      }
+      entry.total += cnt;
+    }
+    const timeline = Array.from(bucketMap.values())
+      .sort((a, b) => a.bucket.localeCompare(b.bucket))
+      .slice(-24);
+
     return Response.json(
       {
         total_alerts: Number(totalRow?.total || 0),
@@ -57,6 +87,7 @@ export async function onRequestGet({ env }) {
         verdict_counts: verdictCounts,
         measured_fpr: measuredFpr,
         mean_triage_seconds: meanTriageSeconds,
+        timeline,
       },
       { headers: { "Cache-Control": "no-store" } }
     );
