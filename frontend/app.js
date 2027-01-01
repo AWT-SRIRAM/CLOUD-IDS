@@ -209,12 +209,10 @@ function renderReport(reportText, alertId) {
   const clean = alertId != null ? cleanRaw.replace(/\bpending-d1\b/gi, `#${alertId}`) : cleanRaw;
   if (!clean) {
     pill.className = "report-pill report-pill-empty";
-    pill.textContent = "Not generated";
+    pill.textContent = "None";
     const empty = document.createElement("p");
     empty.className = "muted small report-empty";
-    empty.textContent =
-      "No AI incident report is attached to this alert (scored before Gemini reporting was enabled, or outside the batch severity cap). " +
-      "New attacks scored in the Hugging Face Space with GEMINI_API_KEY configured will appear here automatically.";
+    empty.textContent = "No AI report for this alert.";
     container.appendChild(empty);
 
     const toggle = document.getElementById("llm-only-toggle");
@@ -222,7 +220,7 @@ function renderReport(reportText, alertId) {
       const jumpBtn = document.createElement("button");
       jumpBtn.type = "button";
       jumpBtn.className = "btn btn-secondary btn-sm report-jump-btn";
-      jumpBtn.textContent = "Show alerts with AI reports →";
+      jumpBtn.textContent = "Show AI reports →";
       jumpBtn.addEventListener("click", () => {
         toggle.checked = true;
         state.offset = 0;
@@ -236,7 +234,7 @@ function renderReport(reportText, alertId) {
 
   const isFallback = clean.toLowerCase().includes("deterministic fallback");
   pill.className = `report-pill ${isFallback ? "report-pill-empty" : "report-pill-ok"}`;
-  pill.textContent = isFallback ? "Template Fallback" : "AI Summary · Grounded";
+  pill.textContent = isFallback ? "Template" : "AI Summary";
 
   const lines = clean.split(/\r?\n/);
   const missingChecklistCount = lines.filter((l) =>
@@ -283,7 +281,7 @@ function renderReport(reportText, alertId) {
           const note = document.createElement("p");
           note.className = "muted small report-note";
           note.textContent =
-            "Flow-only record: source/destination IPs, ports, hostnames, payloads, and CVEs are not available — cross-check firewall/SIEM logs using the timestamp and MITRE technique above.";
+            "IPs, ports, payloads, and CVEs are not in flow records — check firewall/SIEM logs with this timestamp.";
           container.appendChild(note);
         }
         continue;
@@ -483,8 +481,8 @@ function renderTableRows() {
     if (hasReport) {
       const tag = document.createElement("span");
       tag.className = "report-tag";
-      tag.textContent = "LLM";
-      tag.title = "AI incident report available";
+      tag.textContent = "AI";
+      tag.title = "AI report available";
       tdRep.appendChild(tag);
     } else {
       tdRep.className = "muted small";

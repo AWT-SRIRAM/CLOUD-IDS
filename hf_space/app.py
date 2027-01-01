@@ -151,11 +151,11 @@ def _score_dataframe(
 
         if is_attack:
             if not gemini_ready:
-                report_status = "skipped (GEMINI_API_KEY not set)"
+                report_status = "skipped (off)"
             elif llm_severities is not None and severity not in llm_severities:
                 report_status = f"skipped ({severity})"
             elif max_llm_reports <= 0 or reports_generated >= max_llm_reports:
-                report_status = f"skipped (cap {max_llm_reports} reached)"
+                report_status = f"skipped (cap {max_llm_reports})"
             else:
                 alert_ctx = {
                     "id": "pending-d1",
@@ -172,8 +172,7 @@ def _score_dataframe(
                     reports_generated += 1
                     report_text = gem["report_text"]
                     grounding_passed = gem["grounding_passed"]
-                    suffix = "" if grounding_passed else " [grounding warnings]"
-                    report_status = f"generated ({gem['model']}){suffix}"
+                    report_status = "generated" if grounding_passed else "generated (review)"
                 else:
                     report_status = f"error: {gem['error']}"
 
@@ -186,9 +185,9 @@ def _score_dataframe(
                 report_text=report_text,
             )
             if d1_res["ok"]:
-                d1_status = "written to D1"
+                d1_status = "saved"
             elif d1_res["skipped"]:
-                d1_status = "skipped (D1 secrets not set)"
+                d1_status = "skipped"
             else:
                 d1_status = f"error: {d1_res['error']}"
 
@@ -400,10 +399,8 @@ def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, Fig
     summary = {k: v for k, v in res.items() if k not in ("shap", "report_text")}
     if res["report_text"]:
         report_md = res["report_text"]
-        if res["grounding_passed"] is False:
-            report_md += "\n\n> **Grounding notice:** Review output against the raw JSON fields above."
     else:
-        report_md = f"*Incident report {res['report_status']}.*"
+        report_md = f"*No AI report ({res['report_status']}).*"
     return json.dumps(summary, indent=2), shap_df, shap_plot, report_md
 
 
@@ -411,7 +408,7 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
     if not RUNTIME["loaded"]:
         return RUNTIME["error"], None, None, pd.DataFrame(), None
     if file_obj is None:
-        return "Upload a CSV file containing network flow features.", None, None, pd.DataFrame(), None
+        return "Upload a CSV file.", None, None, pd.DataFrame(), None
 
     try:
         df = pd.read_csv(file_obj.name)
@@ -420,7 +417,7 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
 
     if len(df) > MAX_CSV_ROWS:
         df = df.iloc[:MAX_CSV_ROWS].copy()
-        cap_note = f" (capped to first {MAX_CSV_ROWS} rows for CPU responsiveness)"
+        cap_note = f" (first {MAX_CSV_ROWS})"
     else:
         cap_note = ""
 
@@ -433,7 +430,7 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
         llm_severities=frozenset({"CRITICAL", "HIGH"}),
     )
     attacks = sum(1 for r in results if r["is_attack"])
-    written = sum(1 for r in results if r["d1_status"] == "written to D1")
+    written = sum(1 for r in results if r["d1_status"] == "saved")
     reports = sum(1 for r in results if r["report_text"])
     sev_plot = _build_severity_plot(results)
     attack_plot = _build_attack_plot(results)
@@ -441,73 +438,64 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
     table = pd.DataFrame(
         [
             {
-                "predicted_label": r["predicted_label"],
+                "label": r["predicted_label"],
                 "confidence": r["confidence"],
                 "severity": r["severity"],
                 "mitre": r["mitre"]["technique_id"] if r["mitre"] else "—",
-                "report_status": r["report_status"],
-                "d1_status": r["d1_status"],
+                "report": r["report_status"],
+                "storage": r["d1_status"],
                 "top_feature": r["shap"][0]["feature"] if r["shap"] else "",
             }
             for r in results
         ]
     )
-    msg = (
-        f"Scored **{len(results)}** flow(s){cap_note} — "
-        f"**{attacks}** attack(s) detected, **{written}** written to Cloudflare D1, "
-        f"**{reports}** LLM incident report(s) generated (cap: {batch_cap} HIGH/CRITICAL per CSV)."
-    )
+    msg = f"**{len(results)}** scored{cap_note} · **{attacks}** attacks · **{written}** saved · **{reports}** AI reports"
     return msg, sev_plot, attack_plot, table, json_path
 
 
 def build_interface() -> gr.Blocks:
-    d1_badge = "Configured (HTTPS port 443)" if is_d1_configured() else "Not configured (read-only demo)"
+    d1_badge = "Connected" if is_d1_configured() else "Read-only"
     batch_cap = get_max_batch_reports()
-    gemini_badge = (
-        f"Enabled (max {batch_cap} HIGH/CRITICAL per CSV)"
-        if is_gemini_configured()
-        else "Not configured (SHAP-only)"
-    )
-    model_badge = RUNTIME["model_name"] if RUNTIME["loaded"] else "Model not uploaded yet"
+    gemini_badge = f"On (max {batch_cap}/CSV)" if is_gemini_configured() else "Off"
+    model_badge = RUNTIME["model_name"] if RUNTIME["loaded"] else "Missing"
 
-    with gr.Blocks(title="CLOUD-IDS — Online ML + SHAP + LLM Engine") as demo:
+    with gr.Blocks(title="CLOUD-IDS") as demo:
         gr.Markdown(
-            "# 🛡️ CLOUD-IDS — Online ML + SHAP + LLM Engine\n"
-            "CPU inference (ZeroGPU quota preserved) with MITRE ATT&CK mapping, SHAP plots, and optional Gemini incident reports. "
-            f"**Model:** `{model_badge}` | **Cloudflare D1:** `{d1_badge}` | **Gemini LLM:** `{gemini_badge}`"
+            "# 🛡️ CLOUD-IDS\n"
+            f"**Model:** `{model_badge}` | **Alerts:** `{d1_badge}` | **AI Reports:** `{gemini_badge}`"
         )
         if not RUNTIME["loaded"]:
             gr.Markdown(f"> ⚠️ {RUNTIME['error']}")
 
-        with gr.Tab("Single Flow JSON"):
+        with gr.Tab("Single Flow"):
             json_input = gr.Code(
-                label="Flow Features (JSON object)",
+                label="Flow Features (JSON)",
                 language="json",
                 value='{\n  "Flow Duration": 1000,\n  "Total Fwd Packets": 5,\n  "Flow Bytes/s": 1200.5\n}',
             )
             single_topk = gr.Slider(1, 10, value=5, step=1, label="Top SHAP features")
             single_btn = gr.Button("Score Flow", variant="primary")
-            single_out = gr.Code(label="Prediction, MITRE & D1 Status", language="json")
+            single_out = gr.Code(label="Result", language="json")
             with gr.Row():
-                single_plot = gr.Plot(label="SHAP Feature Impact")
-                single_shap = gr.Dataframe(label="Top SHAP Attributions")
-            single_report = gr.Markdown(label="AI Incident Report (Gemini LLM)")
+                single_plot = gr.Plot(label="SHAP Impact")
+                single_shap = gr.Dataframe(label="SHAP Details")
+            single_report = gr.Markdown(label="AI Report")
             single_btn.click(
                 fn=score_single_json,
                 inputs=[json_input, single_topk],
                 outputs=[single_out, single_shap, single_plot, single_report],
             )
 
-        with gr.Tab("Batch CSV Upload"):
-            csv_input = gr.File(label=f"Upload flow CSV (capped at {MAX_CSV_ROWS} rows)", file_types=[".csv"])
+        with gr.Tab("Batch CSV"):
+            csv_input = gr.File(label=f"Upload CSV (max {MAX_CSV_ROWS} rows)", file_types=[".csv"])
             csv_topk = gr.Slider(1, 10, value=3, step=1, label="Top SHAP features")
             csv_btn = gr.Button("Score CSV", variant="primary")
             csv_summary = gr.Markdown()
             with gr.Row():
-                csv_sev_plot = gr.Plot(label="Severity Breakdown")
-                csv_attack_plot = gr.Plot(label="Top Attack Families")
-            csv_json_dl = gr.File(label="Download Scored Results (JSON — open in JSONBee)", interactive=False)
-            csv_table = gr.Dataframe(label="Scored Flows, MITRE, Report & D1 Status")
+                csv_sev_plot = gr.Plot(label="Severity")
+                csv_attack_plot = gr.Plot(label="Top Attacks")
+            csv_json_dl = gr.File(label="Download JSON", interactive=False)
+            csv_table = gr.Dataframe(label="Results")
             csv_btn.click(
                 fn=score_csv_file,
                 inputs=[csv_input, csv_topk],

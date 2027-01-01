@@ -35,7 +35,7 @@
               <span id="live-pill-text">Connecting</span>
             </span>
           </div>
-          <p class="subtitle">Live Alert Dashboard · Cloudflare Workers &amp; D1</p>
+          <p class="subtitle">Live Alert Dashboard</p>
         </div>
       </div>
 
@@ -61,7 +61,7 @@
           Showcase
         </a>
         <a class="btn btn-secondary" href="https://huggingface.co/spaces/sriiiii7777/cloud-ids-db" target="_blank" rel="noopener noreferrer">
-          Score Flows (HF)
+          Score Flows
         </a>
         <button id="refresh-btn" class="btn btn-primary" type="button">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -79,24 +79,22 @@
 
     <section class="kpi-grid" aria-label="Alert summary">
       <article class="kpi-card kpi-accent-blue">
-        <span class="kpi-label">Total Flagged Alerts</span>
+        <span class="kpi-label">Total Alerts</span>
         <strong id="kpi-total" class="kpi-value tabular">—</strong>
-        <span class="kpi-hint">Stored in Cloudflare D1</span>
       </article>
       <article class="kpi-card kpi-accent-red">
         <span class="kpi-label">Critical / High</span>
         <strong id="kpi-crit-high" class="kpi-value kpi-danger tabular">—</strong>
-        <span id="kpi-crit-hint" class="kpi-hint">Immediate triage priority</span>
+        <span id="kpi-crit-hint" class="kpi-hint">—</span>
       </article>
       <article class="kpi-card kpi-accent-amber">
         <span class="kpi-label">Medium / Low</span>
         <strong id="kpi-med-low" class="kpi-value kpi-warn tabular">—</strong>
-        <span class="kpi-hint">Monitoring &amp; verification</span>
       </article>
       <article class="kpi-card kpi-accent-indigo">
-        <span class="kpi-label">Top Attack Family</span>
+        <span class="kpi-label">Top Attack</span>
         <strong id="kpi-top-label" class="kpi-value kpi-value-sm">—</strong>
-        <span id="kpi-top-hint" class="kpi-hint">Highest alert volume</span>
+        <span id="kpi-top-hint" class="kpi-hint">—</span>
       </article>
     </section>
 
@@ -104,20 +102,18 @@
       <article class="panel chart-panel">
         <div class="panel-header compact">
           <h2>Severity Breakdown</h2>
-          <span class="muted small">All stored alerts</span>
         </div>
         <div id="severity-chart" class="dist-list">
-          <p class="muted small">Loading distribution…</p>
+          <p class="muted small">Loading…</p>
         </div>
       </article>
 
       <article class="panel chart-panel">
         <div class="panel-header compact">
           <h2>Top Attack Families</h2>
-          <span class="muted small">Top 6 classes</span>
         </div>
         <div id="label-chart" class="dist-list">
-          <p class="muted small">Loading distribution…</p>
+          <p class="muted small">Loading…</p>
         </div>
       </article>
     </section>
@@ -141,7 +137,7 @@
 
       <div class="inspector-step">
         <div class="shap-header">
-          <div class="step-label"><span class="step-num">2</span> Why the AI Flagged It <span class="muted small fw-normal">(Top SHAP clues)</span></div>
+          <div class="step-label"><span class="step-num">2</span> Why It Was Flagged</div>
           <div class="shap-legend">
             <span class="legend-item"><span class="legend-dot up"></span>Raises risk</span>
             <span class="legend-item"><span class="legend-dot down"></span>Lowers risk</span>
@@ -152,8 +148,8 @@
 
       <div class="inspector-step report-section">
         <div class="report-header">
-          <div class="step-label"><span class="step-num">3</span> Plain-English AI Report &amp; Next Steps</div>
-          <span id="report-source-pill" class="report-pill report-pill-empty">Not generated</span>
+          <div class="step-label"><span class="step-num">3</span> AI Report &amp; Next Steps</div>
+          <span id="report-source-pill" class="report-pill report-pill-empty">None</span>
         </div>
         <div id="detail-report" class="report-body"></div>
       </div>
@@ -163,7 +159,6 @@
       <div class="panel-header">
         <div>
           <h2>Flagged Alerts</h2>
-          <p id="alerts-caption" class="muted small">Click any row to inspect SHAP attributions, MITRE mapping, and AI incident report.</p>
         </div>
         <div class="controls-row">
           <div class="search-wrap">
@@ -171,12 +166,12 @@
               <circle cx="11" cy="11" r="8"/>
               <line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input id="search-input" type="search" placeholder="Search label, ID, source…" autocomplete="off" />
+            <input id="search-input" type="search" placeholder="Search alerts…" autocomplete="off" />
           </div>
           <div class="filters">
-            <label class="toggle-pill" for="llm-only-toggle" title="Show only alerts that have an AI incident report">
+            <label class="toggle-pill" for="llm-only-toggle" title="Show only alerts with an AI report">
               <input id="llm-only-toggle" type="checkbox" />
-              <span>LLM Reports Only</span>
+              <span>AI Reports Only</span>
             </label>
             <label for="severity-select" class="sr-only">Filter severity</label>
             <select id="severity-select">
@@ -222,8 +217,8 @@
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span><strong>CLOUD-IDS</strong> · Zero credentials in browser (native D1 binding)</span>
-      <span id="last-updated" class="muted small tabular">Waiting for sync…</span>
+      <span><strong>CLOUD-IDS</strong></span>
+      <span id="last-updated" class="muted small tabular">Waiting…</span>
     </div>
   </footer>
 
