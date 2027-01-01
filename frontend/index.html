@@ -82,6 +82,7 @@
       <article class="kpi-card kpi-accent-blue">
         <span class="kpi-label">Total Alerts</span>
         <strong id="kpi-total" class="kpi-value tabular">—</strong>
+        <span id="kpi-total-hint" class="kpi-hint hidden"></span>
       </article>
       <article class="kpi-card kpi-accent-red">
         <span class="kpi-label">Critical / High</span>
@@ -96,6 +97,11 @@
         <span class="kpi-label">Top Attack</span>
         <strong id="kpi-top-label" class="kpi-value kpi-value-sm">—</strong>
         <span id="kpi-top-hint" class="kpi-hint">—</span>
+      </article>
+      <article class="kpi-card kpi-accent-green">
+        <span class="kpi-label">Measured FPR</span>
+        <strong id="kpi-fpr" class="kpi-value tabular">—</strong>
+        <span id="kpi-fpr-hint" class="kpi-hint">No verdicts yet</span>
       </article>
     </section>
 
@@ -126,6 +132,8 @@
           <h2 id="detail-title">Alert Detail</h2>
         </div>
         <div class="detail-badges">
+          <span id="detail-repeat" class="repeat-pill hidden"></span>
+          <span id="detail-verdict-badge" class="verdict-pill hidden"></span>
           <span id="detail-mitre" class="mitre-pill hidden"></span>
           <span id="detail-badge" class="badge"></span>
         </div>
@@ -145,14 +153,41 @@
           </div>
         </div>
         <div id="shap-list" class="shap-list"></div>
+        <div id="detail-playbook" class="playbook-box hidden"></div>
       </div>
 
       <div class="inspector-step report-section">
         <div class="report-header">
           <div class="step-label"><span class="step-num">3</span> AI Report &amp; Next Steps</div>
-          <span id="report-source-pill" class="report-pill report-pill-empty">None</span>
+          <div class="report-actions">
+            <span id="report-source-pill" class="report-pill report-pill-empty">None</span>
+            <button id="download-md-btn" class="btn btn-secondary btn-xs" type="button">Download .md</button>
+            <button id="download-html-btn" class="btn btn-secondary btn-xs" type="button">Download .html</button>
+          </div>
         </div>
         <div id="detail-report" class="report-body"></div>
+        <div id="detail-trace" class="trace-box hidden"></div>
+      </div>
+
+      <div class="inspector-step analyst-bar">
+        <div class="analyst-header">
+          <span class="analyst-title">Analyst Review</span>
+          <span id="analyst-status" class="muted small">Locked (read-only)</span>
+          <button id="analyst-unlock-toggle" class="btn btn-secondary btn-xs" type="button">Unlock Analyst Mode</button>
+        </div>
+        <div id="analyst-auth-row" class="analyst-row hidden">
+          <input id="analyst-key-input" type="password" placeholder="Enter analyst passcode" autocomplete="off" />
+          <button id="analyst-key-save" class="btn btn-primary btn-xs" type="button">Unlock</button>
+        </div>
+        <div id="analyst-controls" class="analyst-controls hidden">
+          <input id="analyst-note-input" type="text" maxlength="500" placeholder="Optional analyst note (max 500 chars)" />
+          <div class="analyst-btns">
+            <button class="btn btn-verdict btn-tp btn-xs" type="button" data-verdict="confirmed_tp">Confirm Attack</button>
+            <button class="btn btn-verdict btn-fp btn-xs" type="button" data-verdict="false_positive">False Positive</button>
+            <button class="btn btn-verdict btn-nr btn-xs" type="button" data-verdict="needs_review">Needs Review</button>
+          </div>
+        </div>
+        <p id="analyst-feedback" class="analyst-feedback hidden"></p>
       </div>
     </section>
 

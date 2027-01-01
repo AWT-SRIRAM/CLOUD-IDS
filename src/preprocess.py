@@ -45,6 +45,8 @@ IDENTIFIER_COLUMNS: frozenset[str] = frozenset(
 LABEL_CANDIDATES: tuple[str, ...] = ("label", "class", "attack_cat", "target")
 
 SCHEMA_VERSION = 1
+MIN_FEATURE_COVERAGE = 0.20
+FLOW_ONLY_EVIDENCE_CEILING = 70
 
 
 def normalize_column_name(name: str) -> str:
@@ -288,6 +290,104 @@ def transform_features(
         data[col] = numeric_col.fillna(fill_val).astype(np.float32).to_numpy()
 
     return pd.DataFrame(data, columns=feature_columns, index=df.index)
+
+
+def assess_feature_completeness(
+    data: dict[str, Any] | pd.DataFrame,
+    schema: dict[str, Any],
+    *,
+    min_coverage: float = MIN_FEATURE_COVERAGE,
+) -> dict[str, Any]:
+    """Measure how many expected numeric features are present and finite.
+
+    Returns {provided_count, expected_count, coverage, evidence_score, sufficient,
+    missing_sample}. `evidence_score` (0..100) caps flow-only records at 70 to
+    reflect that raw IPs, ports, and packet payloads are absent by design.
+    """
+    feature_columns: list[str] = list(schema.get("feature_columns", []))
+    expected = len(feature_columns)
+    if expected == 0:
+        return {
+            "provided_count": 0,
+            "expected_count": 0,
+            "coverage": 0.0,
+            "evidence_score": 0,
+            "sufficient": False,
+            "missing_sample": [],
+        }
+
+    if isinstance(data, pd.DataFrame):
+        if len(data) == 0:
+            return {
+                "provided_count": 0,
+                "expected_count": expected,
+                "coverage": 0.0,
+                "evidence_score": 0,
+                "sufficient": False,
+                "missing_sample": feature_columns[:5],
+            }
+        norm_df = normalize_columns(data)
+        missing_sample: list[str] = []
+        col_lookup = {str(c).lower(): c for c in norm_df.columns}
+        valid_masks: list[np.ndarray] = []
+        for col in feature_columns:
+            actual = col_lookup.get(col.lower())
+            if actual is None:
+                if len(missing_sample) < 5:
+                    missing_sample.append(col)
+                continue
+            vals = _to_numeric_clean_inf(norm_df[actual])
+            valid_masks.append(vals.notna().to_numpy())
+        if valid_masks:
+            per_row = np.sum(np.vstack(valid_masks), axis=0)
+            provided = int(np.min(per_row))
+            avg_provided = float(np.mean(per_row))
+        else:
+            provided = 0
+            avg_provided = 0.0
+        coverage = avg_provided / expected
+        evidence_score = int(round(max(0.0, min(1.0, coverage)) * FLOW_ONLY_EVIDENCE_CEILING))
+        return {
+            "provided_count": provided,
+            "expected_count": expected,
+            "coverage": round(coverage, 4),
+            "evidence_score": evidence_score,
+            "sufficient": (provided / expected) >= min_coverage,
+            "missing_sample": missing_sample,
+        }
+
+    # Single dict record
+    norm_map = {normalize_column_name(k): v for k, v in data.items()}
+    norm_lower = {k.lower(): v for k, v in norm_map.items()}
+    provided = 0
+    missing_sample = []
+    for col in feature_columns:
+        raw_val = norm_lower.get(col.lower())
+        if raw_val is None or (isinstance(raw_val, str) and raw_val.strip() == ""):
+            if len(missing_sample) < 5:
+                missing_sample.append(col)
+            continue
+        try:
+            num = float(raw_val)
+        except (TypeError, ValueError):
+            if len(missing_sample) < 5:
+                missing_sample.append(col)
+            continue
+        if np.isfinite(num):
+            provided += 1
+        elif len(missing_sample) < 5:
+            missing_sample.append(col)
+
+    coverage = provided / expected
+    evidence_score = int(round(max(0.0, min(1.0, coverage)) * FLOW_ONLY_EVIDENCE_CEILING))
+    return {
+        "provided_count": provided,
+        "expected_count": expected,
+        "coverage": round(coverage, 4),
+        "evidence_score": evidence_score,
+        "sufficient": coverage >= min_coverage,
+        "missing_sample": missing_sample,
+    }
 
 
 def save_schema(schema: dict[str, Any], path: str | Path) -> Path:

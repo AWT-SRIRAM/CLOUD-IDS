@@ -232,6 +232,7 @@ html, body {
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-sm { padding: 0.34rem 0.72rem; font-size: 0.8rem; }
+.btn-xs { padding: 0.24rem 0.56rem; font-size: 0.74rem; border-radius: 6px; }
 
 .btn-primary {
   background: var(--primary);
@@ -280,7 +281,7 @@ main.container {
 /* KPI Grid */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   gap: 1rem;
 }
 
@@ -299,6 +300,7 @@ main.container {
 .kpi-accent-red { border-top-color: var(--danger); }
 .kpi-accent-amber { border-top-color: var(--warn); }
 .kpi-accent-indigo { border-top-color: var(--indigo); }
+.kpi-accent-green { border-top-color: var(--ok); }
 
 .kpi-label {
   font-size: 0.8rem;
@@ -640,6 +642,123 @@ main.container {
   font-size: 0.8rem;
   color: var(--text);
 }
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.repeat-pill,
+.verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+}
+.repeat-pill {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+.repeat-pill.inline-pill {
+  margin-left: 0.45rem;
+  padding: 0.08rem 0.42rem;
+  font-size: 0.68rem;
+}
+.verdict-tp { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.verdict-fp { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+.verdict-nr { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+
+.playbook-box {
+  margin-top: 0.85rem;
+  padding: 0.8rem 1rem;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+.playbook-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+  color: var(--text);
+}
+.playbook-esc {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: var(--low-bg);
+  border: 1px solid var(--low-border);
+  color: var(--low-text);
+}
+.playbook-box ol { margin: 0; padding-left: 1.2rem; }
+.playbook-box li { margin: 0.22rem 0; }
+
+.trace-box { margin-top: 0.85rem; }
+.trace-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+.trace-list { display: flex; flex-wrap: wrap; gap: 0.38rem; }
+.trace-chip {
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+.tr-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+.tr-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+.tr-err { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.tr-skip { background: var(--surface-subtle); border-color: var(--border); color: var(--muted); }
+
+.analyst-bar { display: flex; flex-direction: column; gap: 0.55rem; }
+.analyst-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.analyst-title { font-size: 0.88rem; font-weight: 700; color: var(--text); }
+.analyst-row,
+.analyst-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.analyst-row input,
+.analyst-controls input {
+  flex: 1;
+  min-width: 190px;
+  padding: 0.38rem 0.65rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+.analyst-btns { display: flex; flex-wrap: wrap; gap: 0.38rem; }
+.btn-tp { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.btn-fp { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+.btn-nr { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+.analyst-feedback { margin: 0; font-size: 0.78rem; font-weight: 600; }
+.fb-ok { color: var(--ok-text); }
+.fb-err { color: var(--danger-text); }
+
 .report-tag {
   display: inline-flex;
   align-items: center;

@@ -11,7 +11,7 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import joblib
 import numpy as np
@@ -29,6 +29,7 @@ from api.database import (
     insert_alert,
     list_alerts,
     update_alert_report,
+    update_alert_verdict,
 )
 from api.notifier import is_telegram_configured, notify_high_severity_alert
 from api.reporter import (
@@ -41,7 +42,8 @@ from api.reporter import (
 from api.severity import classify_severity
 from src.explain import create_explainer, explain_predictions
 from src.mitre import map_label_to_mitre
-from src.preprocess import load_schema, transform_features
+from src.playbooks import get_playbook
+from src.preprocess import assess_feature_completeness, load_schema, transform_features
 
 load_dotenv()
 
@@ -122,6 +124,11 @@ class BatchPredictRequest(BaseModel):
     store_benign: bool = Field(default=False)
 
 
+class VerdictRequest(BaseModel):
+    verdict: Literal["confirmed_tp", "false_positive", "needs_review"]
+    note: str = Field(default="", max_length=500)
+
+
 # --- App Factory ---
 
 
@@ -185,28 +192,68 @@ def create_app() -> FastAPI:
         )
 
         results: list[dict[str, Any]] = []
-        for idx, (cls_id_np, proba_row, shap_reasons) in enumerate(
-            zip(pred_ids, probas, explanations)
+        for idx, (raw_row, cls_id_np, proba_row, shap_reasons) in enumerate(
+            zip(rows, pred_ids, probas, explanations)
         ):
+            completeness = assess_feature_completeness(raw_row, state.schema)
             cls_id = int(cls_id_np)
             predicted_label = state.id_to_label.get(str(cls_id), f"CLASS_{cls_id}")
             confidence = float(proba_row[cls_id])
             is_attack = cls_id != state.benign_id
             severity = classify_severity(predicted_label, confidence)
             mitre = map_label_to_mitre(predicted_label)
+            playbook = get_playbook(mitre)
+            low_evidence = not completeness["sufficient"]
+            input_warning = (
+                f"Only {completeness['provided_count']}/{completeness['expected_count']} "
+                f"({completeness['coverage']:.0%}) valid features provided."
+                if low_evidence
+                else None
+            )
+
+            trace: list[dict[str, Any]] = [
+                {
+                    "step": "validation",
+                    "status": "COMPLETED" if not low_evidence else "WARN",
+                    "detail": (
+                        f"{completeness['provided_count']}/{completeness['expected_count']} features"
+                    ),
+                },
+                {"step": "ml_score", "status": "COMPLETED", "detail": f"{predicted_label} ({confidence:.2%})"},
+                {"step": "shap", "status": "COMPLETED", "detail": f"top {len(shap_reasons)} features"},
+                {
+                    "step": "mitre_playbook",
+                    "status": "COMPLETED" if playbook else "SKIPPED",
+                    "detail": playbook["technique_id"] if playbook else "no mapping",
+                },
+                {"step": "llm_report", "status": "SKIPPED", "detail": "on-demand only"},
+            ]
 
             alert_id: int | None = None
+            deduplicated = False
+            repeat_count = 1
             if is_attack or store_benign:
+                notified = False
+                if is_attack and is_telegram_configured():
+                    trace.append({"step": "notify", "status": "COMPLETED", "detail": "telegram"})
+                    notified = True
+                else:
+                    trace.append({"step": "notify", "status": "SKIPPED", "detail": "not configured"})
+                trace.append({"step": "db_write", "status": "COMPLETED", "detail": "sqlite"})
                 stored = insert_alert(
                     predicted_label=predicted_label,
                     confidence=confidence,
                     severity=severity,
                     shap_reasons=shap_reasons,
                     source=source,
+                    evidence_score=completeness["evidence_score"],
+                    pipeline_trace=trace,
                     db_path=state.db_path,
                 )
                 alert_id = int(stored["id"])
-                if is_attack and is_telegram_configured():
+                deduplicated = bool(stored.get("deduplicated", False))
+                repeat_count = int(stored.get("repeat_count", 1))
+                if notified:
                     notify_high_severity_alert({**stored, "mitre": mitre})
 
             results.append(
@@ -217,8 +264,15 @@ def create_app() -> FastAPI:
                     "confidence": round(confidence, 6),
                     "severity": severity,
                     "mitre": mitre,
+                    "playbook": playbook,
+                    "evidence_score": completeness["evidence_score"],
+                    "low_evidence_warning": low_evidence,
+                    "input_warning": input_warning,
                     "alert_id": alert_id,
                     "persisted": alert_id is not None,
+                    "deduplicated": deduplicated,
+                    "repeat_count": repeat_count,
+                    "pipeline_trace": trace,
                     "shap": shap_reasons,
                 }
             )
@@ -273,16 +327,20 @@ def create_app() -> FastAPI:
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
         severity: str | None = Query(default=None),
+        has_report: bool = Query(default=False),
     ) -> dict[str, Any]:
         state: AppState = app.state.ids
         alerts = list_alerts(
             limit=limit,
             offset=offset,
             severity=severity,
+            has_report=has_report,
             db_path=state.db_path,
         )
         for alert in alerts:
-            alert["mitre"] = map_label_to_mitre(str(alert.get("predicted_label", "")))
+            mitre = map_label_to_mitre(str(alert.get("predicted_label", "")))
+            alert["mitre"] = mitre
+            alert["playbook"] = get_playbook(mitre)
         return {"count": len(alerts), "alerts": alerts}
 
     @app.get("/alerts/{alert_id}")
@@ -291,8 +349,23 @@ def create_app() -> FastAPI:
         alert = get_alert_by_id(alert_id, db_path=state.db_path)
         if alert is None:
             raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
-        alert["mitre"] = map_label_to_mitre(str(alert.get("predicted_label", "")))
+        mitre = map_label_to_mitre(str(alert.get("predicted_label", "")))
+        alert["mitre"] = mitre
+        alert["playbook"] = get_playbook(mitre)
         return alert
+
+    @app.post("/alerts/{alert_id}/verdict")
+    def set_alert_verdict(alert_id: int, payload: VerdictRequest) -> dict[str, Any]:
+        state: AppState = app.state.ids
+        updated = update_alert_verdict(
+            alert_id,
+            payload.verdict,
+            payload.note,
+            db_path=state.db_path,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
+        return updated
 
     @app.post("/alerts/{alert_id}/report")
     def create_alert_report(
@@ -304,7 +377,9 @@ def create_app() -> FastAPI:
         alert = get_alert_by_id(alert_id, db_path=state.db_path)
         if alert is None:
             raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found.")
-        alert["mitre"] = map_label_to_mitre(str(alert.get("predicted_label", "")))
+        mitre = map_label_to_mitre(str(alert.get("predicted_label", "")))
+        alert["mitre"] = mitre
+        alert["playbook"] = get_playbook(mitre)
 
         existing = alert.get("report_text")
         if existing and not force:

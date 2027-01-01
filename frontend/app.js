@@ -19,13 +19,272 @@ const MITRE_RULES = [
   ["infiltration", { id: "T1021", tactic: "Lateral Movement", url: "https://attack.mitre.org/techniques/T1021/" }],
 ];
 
+const ANALYST_KEY_STORAGE = "cloud-ids-analyst-key";
+const VERDICT_LABELS = {
+  confirmed_tp: { text: "Confirmed Attack", cls: "verdict-tp" },
+  false_positive: { text: "False Positive", cls: "verdict-fp" },
+  needs_review: { text: "Needs Review", cls: "verdict-nr" },
+};
+
+const PLAYBOOKS = {
+  T1498: {
+    title: "Network Denial of Service (DoS / DDoS)",
+    escalation: "L2 Immediate",
+    steps: [
+      "Check edge firewall, load balancer, and reverse-proxy logs for connection spikes or stalled HTTP sessions.",
+      "Confirm whether traffic matches scheduled load testing before blocking.",
+      "Apply rate limiting, tighter idle/header timeouts, or CDN DDoS mitigation if abnormal traffic persists.",
+    ],
+  },
+  T1046: {
+    title: "Network Service Discovery (PortScan)",
+    escalation: "L1 Triage",
+    steps: [
+      "Review firewall deny logs to rule out authorized vulnerability scanners.",
+      "Verify only intended public ports are exposed on affected subnets.",
+      "Escalate to L2 if followed by brute-force, web-exploit, or lateral-movement alerts.",
+    ],
+  },
+  T1190: {
+    title: "Exploit Public-Facing Application (Web Attack)",
+    escalation: "L2 Immediate",
+    steps: [
+      "Inspect WAF and application logs near the timestamp for SQLi, XSS, or malformed parameters.",
+      "Check whether suspicious requests returned HTTP 200/500 responses.",
+      "Tighten WAF rules and rotate exposed session secrets if impact is suspected.",
+    ],
+  },
+  T1110: {
+    title: "Brute Force (FTP / SSH / Auth)",
+    escalation: "L2 Review",
+    steps: [
+      "Correlate SSH, FTP, or web auth logs for repeated failures or unexpected successes.",
+      "Enforce MFA, key-only SSH, and account lockout / throttling.",
+      "Reset credentials immediately if an anomalous successful login follows.",
+    ],
+  },
+  T1071: {
+    title: "Application Layer Protocol (Bot / C2)",
+    escalation: "L2 Immediate",
+    steps: [
+      "Inspect outbound DNS, proxy, and firewall logs for periodic beaconing.",
+      "Identify the originating host and check running processes or scheduled tasks.",
+      "Quarantine the host if repeated C2 beacons are confirmed.",
+    ],
+  },
+  T1021: {
+    title: "Remote Services (Infiltration / Lateral Movement)",
+    escalation: "L2 Immediate",
+    steps: [
+      "Audit RDP, SSH, SMB, and WinRM logs around the timestamp for unusual internal hops.",
+      "Verify whether the source account is authorized for the target segment.",
+      "Restrict east-west access and revoke compromised credentials pending review.",
+    ],
+  },
+  T1552: {
+    title: "Unsecured Credentials / Memory Exposure (Heartbleed)",
+    escalation: "L2 Immediate",
+    steps: [
+      "Verify TLS/OpenSSL versions on exposed services against patched baselines.",
+      "Inspect TLS handshake anomalies and outbound spikes near the timestamp.",
+      "Patch vulnerable services, rotate TLS keys, and invalidate active sessions.",
+    ],
+  },
+};
+
 const state = {
   offset: 0,
   lastBatchCount: 0,
   selectedId: null,
+  selectedAlert: null,
   loadedAlerts: [],
   totalAlerts: 0,
 };
+
+function getAnalystKey() {
+  try {
+    return (sessionStorage.getItem(ANALYST_KEY_STORAGE) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function setAnalystKey(key) {
+  try {
+    if (key) {
+      sessionStorage.setItem(ANALYST_KEY_STORAGE, key);
+    } else {
+      sessionStorage.removeItem(ANALYST_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore sessionStorage errors in restricted contexts.
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function triggerDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildMarkdownExport(alert) {
+  const mitre = mapMitre(alert.predicted_label);
+  const repeat = Number(alert.repeat_count || 1);
+  const cleanReport = String(alert.report_text || "").trim().replace(/\bpending-d1\b/gi, `#${alert.id}`);
+  const frontMatter = [
+    "---",
+    `id: ${alert.id}`,
+    `created_at: "${alert.created_at || ""}"`,
+    `last_seen_at: "${alert.last_seen_at || alert.created_at || ""}"`,
+    `source: "${alert.source || ""}"`,
+    `predicted_label: "${alert.predicted_label || ""}"`,
+    `severity: "${alert.severity || ""}"`,
+    `confidence: ${Number(alert.confidence || 0).toFixed(4)}`,
+    `repeat_count: ${repeat}`,
+    `evidence_score: ${alert.evidence_score ?? "null"}`,
+    `mitre: "${mitre ? `${mitre.id} (${mitre.tactic})` : "none"}"`,
+    `analyst_verdict: "${alert.analyst_verdict || "unreviewed"}"`,
+    "---",
+    "",
+  ].join("\n");
+
+  if (cleanReport) {
+    return `${frontMatter}# Alert #${alert.id} — ${alert.predicted_label}\n\n${cleanReport}\n`;
+  }
+  const shapLines = (Array.isArray(alert.shap) ? alert.shap : [])
+    .map((s) => `- **${s.feature}:** \`${formatFeatureValue(s.feature, s.value)}\` (${Number(s.shap_value || 0).toFixed(3)})`)
+    .join("\n");
+  return `${frontMatter}# Alert #${alert.id} — ${alert.predicted_label}\n\n## Key SHAP Evidence\n${shapLines || "- None"}\n`;
+}
+
+function buildHtmlExport(alert) {
+  const mitre = mapMitre(alert.predicted_label);
+  const repeat = Number(alert.repeat_count || 1);
+  const cleanReport = String(alert.report_text || "").trim().replace(/\bpending-d1\b/gi, `#${alert.id}`);
+  const shapRows = (Array.isArray(alert.shap) ? alert.shap : [])
+    .map(
+      (s) =>
+        `<tr><td>${escapeHtml(s.feature)}</td><td>${escapeHtml(formatFeatureValue(s.feature, s.value))}</td><td>${escapeHtml(Number(s.shap_value || 0).toFixed(3))}</td><td>${escapeHtml(s.risk_effect === "increases_risk" ? "Raises risk" : "Lowers risk")}</td></tr>`
+    )
+    .join("");
+  const verdictInfo = VERDICT_LABELS[alert.analyst_verdict];
+  const playbook = mitre ? PLAYBOOKS[mitre.id] : null;
+  const playbookHtml = playbook
+    ? `<h2>Playbook (${escapeHtml(mitre.id)} — ${escapeHtml(playbook.escalation)})</h2><ol>${playbook.steps.map((st) => `<li>${escapeHtml(st)}</li>`).join("")}</ol>`
+    : "";
+  const reportHtml = cleanReport
+    ? `<h2>AI Incident Report</h2><pre style="white-space:pre-wrap;font-family:inherit;background:#f8fafc;padding:12px;border-radius:8px;border:1px solid #e2e8f0">${escapeHtml(cleanReport)}</pre>`
+    : "";
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>CLOUD-IDS Alert #${escapeHtml(alert.id)}</title>
+<style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#0f172a;line-height:1.5}
+h1{margin-bottom:.25rem}table{width:100%;border-collapse:collapse;margin:.75rem 0}th,td{border:1px solid #e2e8f0;padding:8px 10px;text-align:left;font-size:14px}
+th{background:#f1f5f9}.meta{color:#475569;font-size:14px;margin-bottom:1rem}.pill{display:inline-block;padding:2px 8px;border-radius:99px;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:700}</style></head>
+<body><h1>Alert #${escapeHtml(alert.id)} — ${escapeHtml(alert.predicted_label)}</h1>
+<p class="meta"><span class="pill">${escapeHtml(alert.severity)}</span> · Confidence: ${escapeHtml(formatPct(alert.confidence))} · Repeat: ×${escapeHtml(repeat)} · Recorded: ${escapeHtml(alert.created_at || "—")} · MITRE: ${escapeHtml(mitre ? `${mitre.id} (${mitre.tactic})` : "—")} · Verdict: ${escapeHtml(verdictInfo ? verdictInfo.text : "Unreviewed")}</p>
+<h2>Top SHAP Evidence</h2><table><thead><tr><th>Feature</th><th>Value</th><th>SHAP</th><th>Effect</th></tr></thead><tbody>${shapRows || '<tr><td colspan="4">None</td></tr>'}</tbody></table>
+${playbookHtml}${reportHtml}<p class="meta" style="margin-top:2rem">Exported from CLOUD-IDS</p></body></html>`;
+}
+
+function updateAnalystUI(alert) {
+  const key = getAnalystKey();
+  const statusEl = document.getElementById("analyst-status");
+  const toggleBtn = document.getElementById("analyst-unlock-toggle");
+  const authRow = document.getElementById("analyst-auth-row");
+  const controls = document.getElementById("analyst-controls");
+  const noteInput = document.getElementById("analyst-note-input");
+
+  if (key) {
+    statusEl.textContent = "Unlocked (session)";
+    toggleBtn.textContent = "Lock";
+    authRow.classList.add("hidden");
+    controls.classList.remove("hidden");
+    if (alert && noteInput) {
+      noteInput.value = String(alert.analyst_note || "");
+    }
+  } else {
+    statusEl.textContent = "Locked (read-only)";
+    toggleBtn.textContent = "Unlock Analyst Mode";
+    controls.classList.add("hidden");
+  }
+}
+
+function showAnalystFeedback(msg, isError) {
+  const el = document.getElementById("analyst-feedback");
+  if (!msg) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = msg;
+  el.className = `analyst-feedback ${isError ? "fb-err" : "fb-ok"}`;
+}
+
+function renderPlaybook(mitre) {
+  const box = document.getElementById("detail-playbook");
+  box.textContent = "";
+  const pb = mitre ? PLAYBOOKS[mitre.id] : null;
+  if (!pb) {
+    box.classList.add("hidden");
+    return;
+  }
+  const head = document.createElement("div");
+  head.className = "playbook-head";
+  const title = document.createElement("strong");
+  title.textContent = `Playbook · ${mitre.id} — ${pb.title}`;
+  const esc = document.createElement("span");
+  esc.className = "playbook-esc";
+  esc.textContent = pb.escalation;
+  head.append(title, esc);
+
+  const ol = document.createElement("ol");
+  for (const step of pb.steps) {
+    const li = document.createElement("li");
+    li.textContent = step;
+    ol.appendChild(li);
+  }
+  box.append(head, ol);
+  box.classList.remove("hidden");
+}
+
+function renderTrace(trace) {
+  const box = document.getElementById("detail-trace");
+  box.textContent = "";
+  if (!Array.isArray(trace) || trace.length === 0) {
+    box.classList.add("hidden");
+    return;
+  }
+  const title = document.createElement("div");
+  title.className = "trace-title";
+  title.textContent = "Pipeline Trace";
+  const row = document.createElement("div");
+  row.className = "trace-list";
+  for (const item of trace) {
+    const chip = document.createElement("span");
+    const st = String(item.status || "SKIPPED").toUpperCase();
+    const cls = st === "COMPLETED" ? "tr-ok" : st === "FAILED" ? "tr-err" : st === "WARN" ? "tr-warn" : "tr-skip";
+    chip.className = `trace-chip ${cls}`;
+    chip.textContent = `${String(item.step || "step")}: ${st}`;
+    if (item.detail) chip.title = String(item.detail);
+    row.appendChild(chip);
+  }
+  box.append(title, row);
+  box.classList.remove("hidden");
+}
 
 function mapMitre(label) {
   const lower = String(label || "").toLowerCase();
@@ -330,10 +589,13 @@ function renderReport(reportText, alertId) {
 
 function renderDetail(alert) {
   state.selectedId = alert.id;
+  state.selectedAlert = alert;
   const panel = document.getElementById("detail-panel");
   const title = document.getElementById("detail-title");
   const badge = document.getElementById("detail-badge");
   const mitreEl = document.getElementById("detail-mitre");
+  const repeatEl = document.getElementById("detail-repeat");
+  const verdictEl = document.getElementById("detail-verdict-badge");
   const metaGrid = document.getElementById("detail-meta-grid");
   const shapList = document.getElementById("shap-list");
 
@@ -341,6 +603,24 @@ function renderDetail(alert) {
   const cleanSev = String(alert.severity || "INFO").toUpperCase();
   badge.className = `badge sev-${SEVERITY_CLASSES.has(cleanSev) ? cleanSev : "INFO"}`;
   badge.textContent = cleanSev;
+
+  const repeatCount = Number(alert.repeat_count || 1);
+  if (repeatCount > 1) {
+    repeatEl.textContent = `×${repeatCount} burst`;
+    repeatEl.classList.remove("hidden");
+  } else {
+    repeatEl.textContent = "";
+    repeatEl.classList.add("hidden");
+  }
+
+  const verdictInfo = VERDICT_LABELS[alert.analyst_verdict];
+  if (verdictInfo) {
+    verdictEl.textContent = verdictInfo.text;
+    verdictEl.className = `verdict-pill ${verdictInfo.cls}`;
+  } else {
+    verdictEl.textContent = "";
+    verdictEl.className = "verdict-pill hidden";
+  }
 
   const mitre = mapMitre(alert.predicted_label);
   if (mitre) {
@@ -352,11 +632,15 @@ function renderDetail(alert) {
   }
 
   metaGrid.textContent = "";
+  const evidenceText =
+    alert.evidence_score !== null && alert.evidence_score !== undefined
+      ? `${alert.evidence_score}/100 (flow-only)`
+      : "—";
   metaGrid.append(
     makeMetaChip("Confidence", formatPct(alert.confidence)),
+    makeMetaChip("Evidence Score", evidenceText),
     makeMetaChip("Source", String(alert.source || "—")),
-    makeMetaChip("Recorded (UTC)", String(alert.created_at || "—")),
-    makeMetaChip("Model Output", String(alert.predicted_label || "—"))
+    makeMetaChip(repeatCount > 1 ? "Last Seen (UTC)" : "Recorded (UTC)", String(alert.last_seen_at || alert.created_at || "—"))
   );
 
   shapList.textContent = "";
@@ -402,7 +686,11 @@ function renderDetail(alert) {
     }
   }
 
+  renderPlaybook(mitre);
   renderReport(alert.report_text, alert.id);
+  renderTrace(alert.pipeline_trace);
+  updateAnalystUI(alert);
+  showAnalystFeedback("", false);
 
   panel.classList.remove("hidden");
   renderTableRows();
@@ -448,14 +736,21 @@ function renderTableRows() {
 
     const tdTime = document.createElement("td");
     tdTime.className = "mono muted";
-    tdTime.textContent = String(alert.created_at || "—");
+    tdTime.textContent = String(alert.last_seen_at || alert.created_at || "—");
 
     const tdSev = document.createElement("td");
     tdSev.appendChild(makeBadge(alert.severity));
 
     const tdLabel = document.createElement("td");
     tdLabel.className = "label-strong";
-    tdLabel.textContent = String(alert.predicted_label || "—");
+    tdLabel.appendChild(document.createTextNode(String(alert.predicted_label || "—")));
+    const rpt = Number(alert.repeat_count || 1);
+    if (rpt > 1) {
+      const rp = document.createElement("span");
+      rp.className = "repeat-pill inline-pill";
+      rp.textContent = `×${rpt}`;
+      tdLabel.appendChild(rp);
+    }
 
     const tdConf = document.createElement("td");
     const confWrap = document.createElement("div");
@@ -517,6 +812,15 @@ async function loadStats() {
 
   const topEntry = Object.entries(byLbl)[0];
   document.getElementById("kpi-total").textContent = total.toLocaleString();
+  const occ = Number(stats.total_occurrences || total);
+  const totalHint = document.getElementById("kpi-total-hint");
+  if (occ > total) {
+    totalHint.textContent = `${occ.toLocaleString()} total events`;
+    totalHint.classList.remove("hidden");
+  } else {
+    totalHint.textContent = "";
+    totalHint.classList.add("hidden");
+  }
   document.getElementById("kpi-crit-high").textContent = (
     Number(bySev.CRITICAL || 0) + Number(bySev.HIGH || 0)
   ).toLocaleString();
@@ -526,6 +830,20 @@ async function loadStats() {
   ).toLocaleString();
   document.getElementById("kpi-top-label").textContent = topEntry ? topEntry[0] : "—";
   document.getElementById("kpi-top-hint").textContent = topEntry ? `${topEntry[1]} alert(s)` : "No attacks yet";
+
+  const fprEl = document.getElementById("kpi-fpr");
+  const fprHint = document.getElementById("kpi-fpr-hint");
+  const vc = stats.verdict_counts || {};
+  const tp = Number(vc.confirmed_tp || 0);
+  const fp = Number(vc.false_positive || 0);
+  if (stats.measured_fpr !== null && stats.measured_fpr !== undefined) {
+    fprEl.textContent = `${(Number(stats.measured_fpr) * 100).toFixed(1)}%`;
+    const mttt = stats.mean_triage_seconds;
+    fprHint.textContent = `${fp} FP · ${tp} TP${mttt !== null && mttt !== undefined ? ` · ${mttt}s avg` : ""}`;
+  } else {
+    fprEl.textContent = "—";
+    fprHint.textContent = "No verdicts yet";
+  }
 
   const sevEntries = SEVERITY_ORDER
     .filter((k) => Number(bySev[k] || 0) > 0)
@@ -622,6 +940,87 @@ document.addEventListener("DOMContentLoaded", () => {
     state.offset += PAGE_SIZE;
     loadAlerts().catch((err) => showBanner(`Failed to load page: ${err.message}`));
   });
+
+  document.getElementById("download-md-btn").addEventListener("click", () => {
+    if (!state.selectedAlert) return;
+    triggerDownload(
+      `alert-${state.selectedAlert.id}.md`,
+      buildMarkdownExport(state.selectedAlert),
+      "text/markdown;charset=utf-8"
+    );
+  });
+  document.getElementById("download-html-btn").addEventListener("click", () => {
+    if (!state.selectedAlert) return;
+    triggerDownload(
+      `alert-${state.selectedAlert.id}.html`,
+      buildHtmlExport(state.selectedAlert),
+      "text/html;charset=utf-8"
+    );
+  });
+
+  document.getElementById("analyst-unlock-toggle").addEventListener("click", () => {
+    if (getAnalystKey()) {
+      setAnalystKey("");
+      updateAnalystUI(state.selectedAlert);
+      showAnalystFeedback("Analyst Mode locked.", false);
+    } else {
+      document.getElementById("analyst-auth-row").classList.toggle("hidden");
+      document.getElementById("analyst-key-input").focus();
+    }
+  });
+  document.getElementById("analyst-key-save").addEventListener("click", () => {
+    const val = document.getElementById("analyst-key-input").value.trim();
+    if (!val) {
+      showAnalystFeedback("Enter a passcode to unlock Analyst Mode.", true);
+      return;
+    }
+    setAnalystKey(val);
+    document.getElementById("analyst-key-input").value = "";
+    updateAnalystUI(state.selectedAlert);
+    showAnalystFeedback("Unlocked for this browser tab session.", false);
+  });
+  for (const btn of document.querySelectorAll(".btn-verdict")) {
+    btn.addEventListener("click", async () => {
+      if (!state.selectedAlert) return;
+      const key = getAnalystKey();
+      if (!key) {
+        showAnalystFeedback("Unlock Analyst Mode first.", true);
+        return;
+      }
+      const verdict = btn.getAttribute("data-verdict");
+      const note = document.getElementById("analyst-note-input").value.trim();
+      try {
+        const resp = await fetch(`/api/alerts/${state.selectedAlert.id}/verdict`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Analyst-Key": key,
+          },
+          body: JSON.stringify({ verdict, note }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.status === 401) {
+          setAnalystKey("");
+          updateAnalystUI(state.selectedAlert);
+          showAnalystFeedback("Invalid passcode — Analyst Mode locked.", true);
+          return;
+        }
+        if (!resp.ok) {
+          showAnalystFeedback(data.error || `Failed (HTTP ${resp.status}).`, true);
+          return;
+        }
+        const updated = data.alert;
+        if (updated) {
+          state.loadedAlerts = state.loadedAlerts.map((a) => (a.id === updated.id ? updated : a));
+          renderDetail(updated);
+        }
+        showAnalystFeedback("Verdict saved.", false);
+        loadStats().catch(() => {});
+      } catch (err) {
+        showAnalystFeedback(`Error: ${err.message}`, true);
+      }
+    });
+  }
 
   refreshAll();
 });

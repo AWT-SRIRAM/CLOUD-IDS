@@ -1,4 +1,4 @@
-"""Mocked offline unit tests for api/d1_client.py (Phase 8)."""
+"""Mocked offline unit tests for api/d1_client.py (Phase 8 + Wave 1 burst dedup)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import httpx
 import pytest
 
 from api.d1_client import (
+    D1_FIND_RECENT_ALERT_SQL,
+    D1_FOLD_ALERT_SQL,
     D1_INSERT_ALERT_SQL,
     insert_alert_d1,
     is_d1_configured,
@@ -30,16 +32,10 @@ def test_is_d1_configured_and_graceful_skip(monkeypatch: pytest.MonkeyPatch) -> 
     _clear_d1_env(monkeypatch)
     assert is_d1_configured() is False
 
-    # Partial config still counts as unconfigured
     monkeypatch.setenv("CF_ACCOUNT_ID", "acct-123")
     assert is_d1_configured() is False
 
-    # Must skip cleanly without calling network
-    called = False
-
     def fail_post(*args, **kwargs):
-        nonlocal called
-        called = True
         raise AssertionError("httpx.post should not be called when D1 is unconfigured")
 
     monkeypatch.setattr("api.d1_client.httpx.post", fail_post)
@@ -49,24 +45,23 @@ def test_is_d1_configured_and_graceful_skip(monkeypatch: pytest.MonkeyPatch) -> 
         severity="CRITICAL",
         shap_reasons=[{"feature": "Flow Bytes/s", "shap_value": 0.4}],
     )
-    assert called is False
     assert res["ok"] is False
     assert res["skipped"] is True
+    assert res["folded"] is False
 
 
 def test_insert_alert_d1_uses_parameterized_sql_over_https(monkeypatch: pytest.MonkeyPatch) -> None:
     _set_d1_env(monkeypatch)
-    assert is_d1_configured() is True
-    captured = {}
+    calls = []
 
     def fake_post(url: str, headers: dict, json: dict, timeout: float):
-        captured["url"] = url
-        captured["headers"] = headers
-        captured["json"] = json
-        captured["timeout"] = timeout
+        calls.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        mock_resp.json.return_value = {"success": True, "result": [{"meta": {"changes": 1}}]}
+        if json["sql"] == D1_FIND_RECENT_ALERT_SQL:
+            mock_resp.json.return_value = {"success": True, "result": [{"results": []}]}
+        else:
+            mock_resp.json.return_value = {"success": True, "result": [{"meta": {"changes": 1, "last_row_id": 77}}]}
         return mock_resp
 
     monkeypatch.setattr("api.d1_client.httpx.post", fake_post)
@@ -77,17 +72,50 @@ def test_insert_alert_d1_uses_parameterized_sql_over_https(monkeypatch: pytest.M
         severity="CRITICAL",
         shap_reasons=[{"feature": "Flow Bytes/s", "shap_value": 0.35}],
         source="hf_space",
+        evidence_score=70,
+        pipeline_trace=[{"step": "ml_score", "status": "COMPLETED", "detail": "ok"}],
     )
 
     assert res["ok"] is True
-    assert res["skipped"] is False
-    assert captured["url"] == "https://api.cloudflare.com/client/v4/accounts/acct-123/d1/database/db-456/query"
-    assert captured["headers"]["Authorization"] == "Bearer tok-secret"
-    # Verify strictly parameterized SQL — untrusted value MUST be in params, never interpolated into sql
-    assert captured["json"]["sql"] == D1_INSERT_ALERT_SQL
-    assert "DROP TABLE" not in captured["json"]["sql"]
-    assert captured["json"]["params"][1] == malicious_label
-    assert captured["json"]["params"][3] == "CRITICAL"
+    assert res["folded"] is False
+    assert res["alert_id"] == 77
+    assert len(calls) == 2
+    assert calls[0]["url"] == "https://api.cloudflare.com/client/v4/accounts/acct-123/d1/database/db-456/query"
+    assert calls[0]["headers"]["Authorization"] == "Bearer tok-secret"
+    # Strictly parameterized SQL — untrusted label never interpolated
+    assert calls[1]["json"]["sql"] == D1_INSERT_ALERT_SQL
+    assert "DROP TABLE" not in calls[1]["json"]["sql"]
+    assert calls[1]["json"]["params"][1] == malicious_label
+    assert calls[1]["json"]["params"][6] == 70
+
+
+def test_insert_alert_d1_folds_recent_burst(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_d1_env(monkeypatch)
+    calls = []
+
+    def fake_post(url: str, headers: dict, json: dict, timeout: float):
+        calls.append(json)
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        if json["sql"] == D1_FIND_RECENT_ALERT_SQL:
+            mock_resp.json.return_value = {"success": True, "result": [{"results": [{"id": 12, "repeat_count": 3}]}]}
+        else:
+            mock_resp.json.return_value = {"success": True, "result": [{"meta": {"changes": 1}}]}
+        return mock_resp
+
+    monkeypatch.setattr("api.d1_client.httpx.post", fake_post)
+    res = insert_alert_d1(
+        predicted_label="DoS Hulk",
+        confidence=0.98,
+        severity="HIGH",
+        shap_reasons=[],
+        source="hf_space_csv",
+    )
+    assert res["ok"] is True
+    assert res["folded"] is True
+    assert res["alert_id"] == 12
+    assert calls[1]["sql"] == D1_FOLD_ALERT_SQL
+    assert calls[1]["params"][4] == 12
 
 
 def test_insert_alert_d1_handles_http_errors_and_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,12 +128,7 @@ def test_insert_alert_d1_handles_http_errors_and_timeouts(monkeypatch: pytest.Mo
         return mock_resp
 
     monkeypatch.setattr("api.d1_client.httpx.post", http_500)
-    r500 = insert_alert_d1(
-        predicted_label="PortScan",
-        confidence=0.80,
-        severity="MEDIUM",
-        shap_reasons=[],
-    )
+    r500 = insert_alert_d1(predicted_label="PortScan", confidence=0.80, severity="MEDIUM", shap_reasons=[])
     assert r500["ok"] is False
     assert r500["skipped"] is False
     assert "HTTP 500" in r500["error"]
@@ -114,11 +137,6 @@ def test_insert_alert_d1_handles_http_errors_and_timeouts(monkeypatch: pytest.Mo
         raise httpx.ReadTimeout("timed out")
 
     monkeypatch.setattr("api.d1_client.httpx.post", raise_timeout)
-    rto = insert_alert_d1(
-        predicted_label="PortScan",
-        confidence=0.80,
-        severity="MEDIUM",
-        shap_reasons=[],
-    )
+    rto = insert_alert_d1(predicted_label="PortScan", confidence=0.80, severity="MEDIUM", shap_reasons=[])
     assert rto["ok"] is False
     assert "timed out" in rto["error"]

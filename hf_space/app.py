@@ -66,7 +66,8 @@ from api.gemini_reporter import (  # noqa: E402
 from api.severity import classify_severity  # noqa: E402
 from src.explain import create_explainer, explain_predictions  # noqa: E402
 from src.mitre import map_label_to_mitre  # noqa: E402
-from src.preprocess import load_schema, transform_features  # noqa: E402
+from src.playbooks import get_playbook  # noqa: E402
+from src.preprocess import assess_feature_completeness, load_schema, transform_features  # noqa: E402
 
 MODELS_DIR = IMPORT_ROOT / "models"
 MAX_CSV_ROWS = 200
@@ -136,13 +137,31 @@ def _score_dataframe(
     gemini_ready = is_gemini_configured()
     reports_generated = 0
     results: list[dict[str, Any]] = []
-    for cls_id_np, proba_row, shap_reasons in zip(pred_ids, probas, explanations):
+    for row_idx, (cls_id_np, proba_row, shap_reasons) in enumerate(zip(pred_ids, probas, explanations)):
+        raw_row = df.iloc[row_idx].loc[keep_cols].to_dict()
+        completeness = assess_feature_completeness(raw_row, RUNTIME["schema"])
         cls_id = int(cls_id_np)
         label = RUNTIME["id_to_label"].get(str(cls_id), f"CLASS_{cls_id}")
         confidence = float(proba_row[cls_id])
         severity = classify_severity(label, confidence)
         is_attack = cls_id != RUNTIME["benign_id"]
         mitre = map_label_to_mitre(label)
+        playbook = get_playbook(mitre)
+
+        trace: list[dict[str, Any]] = [
+            {
+                "step": "validation",
+                "status": "COMPLETED" if completeness["sufficient"] else "WARN",
+                "detail": f"{completeness['provided_count']}/{completeness['expected_count']} features",
+            },
+            {"step": "ml_score", "status": "COMPLETED", "detail": f"{label} ({confidence:.2%})"},
+            {"step": "shap", "status": "COMPLETED", "detail": f"top {len(shap_reasons)} features"},
+            {
+                "step": "mitre_playbook",
+                "status": "COMPLETED" if playbook else "SKIPPED",
+                "detail": playbook["technique_id"] if playbook else "no mapping",
+            },
+        ]
 
         report_text: str | None = None
         grounding_passed: bool | None = None
@@ -152,10 +171,13 @@ def _score_dataframe(
         if is_attack:
             if not gemini_ready:
                 report_status = "skipped (off)"
+                trace.append({"step": "llm_report", "status": "SKIPPED", "detail": "not configured"})
             elif llm_severities is not None and severity not in llm_severities:
                 report_status = f"skipped ({severity})"
+                trace.append({"step": "llm_report", "status": "SKIPPED", "detail": f"severity {severity}"})
             elif max_llm_reports <= 0 or reports_generated >= max_llm_reports:
                 report_status = f"skipped (cap {max_llm_reports})"
+                trace.append({"step": "llm_report", "status": "SKIPPED", "detail": f"cap {max_llm_reports}"})
             else:
                 alert_ctx = {
                     "id": "pending-d1",
@@ -164,7 +186,9 @@ def _score_dataframe(
                     "predicted_label": label,
                     "confidence": confidence,
                     "severity": severity,
+                    "evidence_score": completeness["evidence_score"],
                     "mitre": mitre,
+                    "playbook": playbook,
                     "shap": shap_reasons,
                 }
                 gem = generate_gemini_report(alert_ctx)
@@ -173,8 +197,21 @@ def _score_dataframe(
                     report_text = gem["report_text"]
                     grounding_passed = gem["grounding_passed"]
                     report_status = "generated" if grounding_passed else "generated (review)"
+                    trace.append(
+                        {
+                            "step": "llm_report",
+                            "status": "COMPLETED",
+                            "detail": "grounded" if grounding_passed else "review warnings",
+                        }
+                    )
                 else:
                     report_status = f"error: {gem['error']}"
+                    trace.append({"step": "llm_report", "status": "FAILED", "detail": str(gem["error"])[:80]})
+
+            if is_d1_configured():
+                trace.append({"step": "d1_write", "status": "COMPLETED", "detail": "pending"})
+            else:
+                trace.append({"step": "d1_write", "status": "SKIPPED", "detail": "not configured"})
 
             d1_res = insert_alert_d1(
                 predicted_label=label,
@@ -183,13 +220,22 @@ def _score_dataframe(
                 shap_reasons=shap_reasons,
                 source=source,
                 report_text=report_text,
+                evidence_score=completeness["evidence_score"],
+                pipeline_trace=trace,
             )
             if d1_res["ok"]:
-                d1_status = "saved"
+                if d1_res.get("folded"):
+                    d1_status = "folded (burst)"
+                    trace[-1] = {"step": "d1_write", "status": "COMPLETED", "detail": "folded into burst"}
+                else:
+                    d1_status = "saved (new)"
+                    trace[-1] = {"step": "d1_write", "status": "COMPLETED", "detail": "inserted"}
             elif d1_res["skipped"]:
                 d1_status = "skipped"
+                trace[-1] = {"step": "d1_write", "status": "SKIPPED", "detail": "not configured"}
             else:
                 d1_status = f"error: {d1_res['error']}"
+                trace[-1] = {"step": "d1_write", "status": "FAILED", "detail": str(d1_res["error"])[:80]}
 
         results.append(
             {
@@ -197,11 +243,14 @@ def _score_dataframe(
                 "is_attack": is_attack,
                 "confidence": round(confidence, 4),
                 "severity": severity,
+                "evidence_score": completeness["evidence_score"],
                 "mitre": mitre,
+                "playbook": playbook,
                 "report_status": report_status,
                 "grounding_passed": grounding_passed,
                 "report_text": report_text,
                 "d1_status": d1_status,
+                "pipeline_trace": trace,
                 "shap": shap_reasons,
             }
         )
@@ -387,6 +436,19 @@ def score_single_json(raw_json: str, top_k: int) -> tuple[str, pd.DataFrame, Fig
     except (ValueError, TypeError) as exc:
         return json.dumps({"error": f"Invalid JSON input: {exc}"}, indent=2), pd.DataFrame(), None, ""
 
+    completeness = assess_feature_completeness(record, RUNTIME["schema"])
+    if not completeness["sufficient"]:
+        err = {
+            "error": (
+                f"Insufficient flow features: {completeness['provided_count']}/"
+                f"{completeness['expected_count']} valid ({completeness['coverage']:.0%}). "
+                "Provide at least 20% of required flow features or use Batch CSV."
+            ),
+            "evidence_score": completeness["evidence_score"],
+            "missing_sample": completeness["missing_sample"],
+        }
+        return json.dumps(err, indent=2), pd.DataFrame(), None, "*Input rejected — too few valid flow features.*"
+
     res = _score_dataframe(
         pd.DataFrame([record]),
         source="hf_space",
@@ -421,6 +483,23 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
     else:
         cap_note = ""
 
+    keep_cols = [c for c in df.columns if str(c).strip().lower() not in LABEL_COLUMNS_LOWER]
+    valid_indices = [
+        idx
+        for idx in range(len(df))
+        if assess_feature_completeness(df.iloc[idx].loc[keep_cols].to_dict(), RUNTIME["schema"])["sufficient"]
+    ]
+    invalid_skipped = len(df) - len(valid_indices)
+    if not valid_indices:
+        return (
+            f"Rejected CSV — 0/{len(df)} rows had at least 20% valid flow features.",
+            None,
+            None,
+            pd.DataFrame(),
+            None,
+        )
+    df = df.iloc[valid_indices].copy().reset_index(drop=True)
+
     batch_cap = get_max_batch_reports()
     results = _score_dataframe(
         df,
@@ -430,7 +509,8 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
         llm_severities=frozenset({"CRITICAL", "HIGH"}),
     )
     attacks = sum(1 for r in results if r["is_attack"])
-    written = sum(1 for r in results if r["d1_status"] == "saved")
+    inserted = sum(1 for r in results if r["d1_status"] == "saved (new)")
+    folded = sum(1 for r in results if r["d1_status"] == "folded (burst)")
     reports = sum(1 for r in results if r["report_text"])
     sev_plot = _build_severity_plot(results)
     attack_plot = _build_attack_plot(results)
@@ -441,6 +521,7 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
                 "label": r["predicted_label"],
                 "confidence": r["confidence"],
                 "severity": r["severity"],
+                "evidence": f"{r['evidence_score']}/100",
                 "mitre": r["mitre"]["technique_id"] if r["mitre"] else "—",
                 "report": r["report_status"],
                 "storage": r["d1_status"],
@@ -449,7 +530,11 @@ def score_csv_file(file_obj: Any, top_k: int) -> tuple[str, Figure | None, Figur
             for r in results
         ]
     )
-    msg = f"**{len(results)}** scored{cap_note} · **{attacks}** attacks · **{written}** saved · **{reports}** AI reports"
+    inv_note = f" · {invalid_skipped} invalid skipped" if invalid_skipped > 0 else ""
+    msg = (
+        f"**{len(results)}** scored{cap_note}{inv_note} · **{attacks}** attacks · "
+        f"**{inserted}** new alerts, **{folded}** folded · **{reports}** AI reports"
+    )
     return msg, sev_plot, attack_plot, table, json_path
 
 

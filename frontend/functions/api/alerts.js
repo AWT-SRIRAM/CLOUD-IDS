@@ -1,6 +1,6 @@
 // Cloudflare Pages Function: GET /api/alerts
 // Bound natively to Cloudflare D1 via env.DB (zero credentials in browser).
-// Clamps limit (1..200) and offset (>= 0) to protect D1 daily row-read quota.
+// Sorts by COALESCE(last_seen_at, created_at) DESC so folded bursts bubble up.
 
 const ALLOWED_SEVERITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]);
 
@@ -9,7 +9,7 @@ function parsePositiveInt(raw, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-function safeParseShap(raw) {
+function safeParseArray(raw) {
   try {
     const parsed = JSON.parse(raw || "[]");
     return Array.isArray(parsed) ? parsed : [];
@@ -50,17 +50,21 @@ export async function onRequestGet({ request, env }) {
 
   try {
     const stmt = env.DB.prepare(
-      `SELECT id, created_at, source, predicted_label, confidence, severity, shap_json, report_text
+      `SELECT id, created_at, source, predicted_label, confidence, severity,
+              shap_json, report_text, repeat_count, last_seen_at, evidence_score,
+              pipeline_trace_json, analyst_verdict, analyst_note, verdict_at
        FROM alerts
        ${whereClause}
-       ORDER BY created_at DESC, id DESC
+       ORDER BY COALESCE(last_seen_at, created_at) DESC, id DESC
        LIMIT ? OFFSET ?`
     ).bind(...binds, limit, offset);
 
     const { results = [] } = await stmt.all();
     const alerts = results.map((row) => ({
       ...row,
-      shap: safeParseShap(row.shap_json),
+      repeat_count: Number(row.repeat_count || 1),
+      shap: safeParseArray(row.shap_json),
+      pipeline_trace: safeParseArray(row.pipeline_trace_json),
     }));
 
     return Response.json(
