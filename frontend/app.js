@@ -182,6 +182,21 @@ function renderReport(reportText) {
       "No AI incident report is attached to this alert (scored before Gemini reporting was enabled, or outside the batch severity cap). " +
       "New attacks scored in the Hugging Face Space with GEMINI_API_KEY configured will appear here automatically.";
     container.appendChild(empty);
+
+    const toggle = document.getElementById("llm-only-toggle");
+    if (toggle && !toggle.checked) {
+      const jumpBtn = document.createElement("button");
+      jumpBtn.type = "button";
+      jumpBtn.className = "btn btn-secondary btn-sm report-jump-btn";
+      jumpBtn.textContent = "Show alerts with AI reports →";
+      jumpBtn.addEventListener("click", () => {
+        toggle.checked = true;
+        state.offset = 0;
+        state.selectedId = null;
+        loadAlerts().catch((err) => showBanner(`Failed to filter alerts: ${err.message}`));
+      });
+      container.appendChild(jumpBtn);
+    }
     return;
   }
 
@@ -496,9 +511,26 @@ async function loadAlerts() {
   renderTableRows();
   updatePager();
 
-  // Auto-select the first alert on initial load so evaluators immediately see SHAP evidence.
+  // Auto-select the newest alert that has an AI incident report so visitors
+  // immediately see both SHAP evidence and a live Gemini report on first load.
   if (state.selectedId === null && alerts.length > 0) {
-    renderDetail(alerts[0]);
+    const withReport = alerts.find(
+      (a) => typeof a.report_text === "string" && a.report_text.trim().length > 0
+    );
+    if (withReport) {
+      renderDetail(withReport);
+    } else if (!llmOnly && (!severity || severity === "ALL")) {
+      try {
+        const repResp = await fetch("/api/alerts?has_report=1&limit=1", { cache: "no-store" });
+        const repData = repResp.ok ? await repResp.json() : null;
+        const repAlert = repData && Array.isArray(repData.alerts) ? repData.alerts[0] : null;
+        renderDetail(repAlert || alerts[0]);
+      } catch {
+        renderDetail(alerts[0]);
+      }
+    } else {
+      renderDetail(alerts[0]);
+    }
   }
 }
 

@@ -570,6 +570,7 @@ main.container {
 .report-body h4:first-child { margin-top: 0; }
 .report-body p { margin: 0.3rem 0; }
 .report-body p.report-empty { margin: 0; }
+.report-jump-btn { margin-top: 0.65rem; }
 .report-body ul,
 .report-body ol {
   margin: 0.3rem 0 0.45rem;
