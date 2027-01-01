@@ -96,10 +96,17 @@ def build_incident_prompt(alert: dict[str, Any]) -> str:
 STRICT GROUNDING RULES (MUST FOLLOW):
 1. Use ONLY the verified alert fields and SHAP features listed below.
 2. Do NOT invent IP addresses, ports, hostnames, domains, usernames, packet payloads, or CVE IDs.
-3. If a detail is not present in the alert data, write "Not available in flow record".
+3. If IPs/ports are missing, note once in the Summary that they are "Not available in flow record" — do NOT repeat that phrase across every bullet or checklist item.
 4. {benign_note}
 5. Output Markdown containing EXACTLY these five section headings in order:
 {sections_text}
+
+CLARITY & STYLE RULES (keep it concise, plain-English, and easy to read — ~180–240 words total):
+- ## Summary: Write 2 short, plain-English sentences (what was detected, confidence, severity, and one brief note that IPs/ports are not available in flow record). No bullet list here.
+- ## Classification & Severity: 3–4 short bullets (Alert ID, Label & Confidence, Severity, MITRE ATT&CK if mapped).
+- ## Key SHAP Evidence: Write short plain-English bullets explaining what each top clue means in traffic behavior and whether it raised or lowered risk (convert large microsecond Duration/IAT values to seconds/ms, e.g. 51121904 µs ≈ 51.1 s). Do NOT copy-paste `direction=...` or `risk_effect=...` verbatim.
+- ## Recommended Actions: 3 short, practical next steps.
+- ## Verification Checklist: Exactly 3 concise `[ ]` checks referencing the real Alert ID, label/MITRE, and raw flow metrics (no long list of "Not available in flow record" questions).
 
 VERIFIED ALERT DATA:
 - Alert ID: {alert_id}

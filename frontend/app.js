@@ -94,6 +94,39 @@ function formatNumber(value) {
   return num.toFixed(2).replace(/\.00$/, "");
 }
 
+function formatFeatureValue(featureName, value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value ?? "—");
+  const base = formatNumber(num);
+  const name = String(featureName || "").toLowerCase();
+  const isTimeUs =
+    name.includes("iat") ||
+    name.includes("duration") ||
+    name.includes("active ") ||
+    name.includes("idle ");
+  if (isTimeUs && Math.abs(num) >= 1000) {
+    const abs = Math.abs(num);
+    if (abs >= 1_000_000) return `${base} µs (≈ ${(num / 1_000_000).toFixed(1)} s)`;
+    return `${base} µs (≈ ${(num / 1_000).toFixed(1)} ms)`;
+  }
+  return base;
+}
+
+function normalizeShapBullet(lineText) {
+  // Rewrite verbose legacy lines like:
+  // "**Bwd IAT Mean:** value=51121904.0, shap_value=3.460236, direction=..., risk_effect=increases_risk"
+  const m = lineText.match(
+    /^\*{0,2}([^:*]+?)\*{0,2}:\*{0,2}\s*\*?\*?value=([-\d.eE+]+),\s*shap_value=([-\d.eE+]+)(?:,\s*direction=[a-z_]+)?(?:,\s*risk_effect=([a-z_]+))?/i
+  );
+  if (!m) return null;
+  const feat = m[1].trim();
+  const valText = formatFeatureValue(feat, Number(m[2]));
+  const sv = Number(m[3]);
+  const sign = sv >= 0 ? "+" : "";
+  const effect = m[4] === "decreases_risk" ? "lowers risk" : "raises risk";
+  return `**${feat}:** \`${valText}\` — ${effect} (impact \`${sign}${sv.toFixed(2)}\`)`;
+}
+
 function renderDistribution(containerId, entries, total, useSeverityColors) {
   const el = document.getElementById(containerId);
   el.textContent = "";
@@ -167,12 +200,13 @@ function appendInlineFormatted(parent, text) {
   }
 }
 
-function renderReport(reportText) {
+function renderReport(reportText, alertId) {
   const container = document.getElementById("detail-report");
   const pill = document.getElementById("report-source-pill");
   container.textContent = "";
 
-  const clean = typeof reportText === "string" ? reportText.trim() : "";
+  const cleanRaw = typeof reportText === "string" ? reportText.trim() : "";
+  const clean = alertId != null ? cleanRaw.replace(/\bpending-d1\b/gi, `#${alertId}`) : cleanRaw;
   if (!clean) {
     pill.className = "report-pill report-pill-empty";
     pill.textContent = "Not generated";
@@ -202,9 +236,15 @@ function renderReport(reportText) {
 
   const isFallback = clean.toLowerCase().includes("deterministic fallback");
   pill.className = `report-pill ${isFallback ? "report-pill-empty" : "report-pill-ok"}`;
-  pill.textContent = isFallback ? "Template Fallback" : "AI Generated · Grounded";
+  pill.textContent = isFallback ? "Template Fallback" : "AI Summary · Grounded";
 
   const lines = clean.split(/\r?\n/);
+  const missingChecklistCount = lines.filter((l) =>
+    /^[-*]\s+\[[ xX]\]\s+.*\(not available in flow record\)\s*$/i.test(l.trim())
+  ).length;
+  const collapseMissingChecks = missingChecklistCount > 2;
+  let addedMissingNote = false;
+
   let currentList = null;
   let currentListTag = null;
 
@@ -237,6 +277,17 @@ function renderReport(reportText) {
 
     const checkMatch = line.match(/^[-*]\s+\[([ xX])\]\s+(.*)$/);
     if (checkMatch) {
+      if (collapseMissingChecks && /\(not available in flow record\)\s*$/i.test(checkMatch[2])) {
+        if (!addedMissingNote) {
+          addedMissingNote = true;
+          const note = document.createElement("p");
+          note.className = "muted small report-note";
+          note.textContent =
+            "Flow-only record: source/destination IPs, ports, hostnames, payloads, and CVEs are not available — cross-check firewall/SIEM logs using the timestamp and MITRE technique above.";
+          container.appendChild(note);
+        }
+        continue;
+      }
       const ul = ensureList("ul");
       ul.className = "report-checklist";
       const li = document.createElement("li");
@@ -254,9 +305,10 @@ function renderReport(reportText) {
 
     const bulletMatch = line.match(/^[-*]\s+(.*)$/);
     if (bulletMatch) {
+      const simplified = normalizeShapBullet(bulletMatch[1]) || bulletMatch[1];
       const ul = ensureList("ul");
       const li = document.createElement("li");
-      appendInlineFormatted(li, bulletMatch[1]);
+      appendInlineFormatted(li, simplified);
       ul.appendChild(li);
       continue;
     }
@@ -328,7 +380,7 @@ function renderDetail(alert) {
       name.textContent = String(item.feature || "unknown");
       const valLine = document.createElement("div");
       valLine.className = "shap-feat-val";
-      valLine.textContent = `Flow value: ${formatNumber(item.value)}`;
+      valLine.textContent = `Value: ${formatFeatureValue(item.feature, item.value)}`;
       featBox.append(name, valLine);
 
       const barWrap = document.createElement("div");
@@ -345,14 +397,14 @@ function renderDetail(alert) {
       score.className = "shap-score";
       const sv = Number(item.shap_value || 0);
       const sign = sv >= 0 ? "+" : "";
-      score.textContent = `${sign}${sv.toFixed(4)} · ${isRiskUp ? "increases risk" : "decreases risk"}`;
+      score.textContent = `${sign}${sv.toFixed(2)} · ${isRiskUp ? "raises risk" : "lowers risk"}`;
 
       row.append(featBox, barWrap, score);
       shapList.appendChild(row);
     }
   }
 
-  renderReport(alert.report_text);
+  renderReport(alert.report_text, alert.id);
 
   panel.classList.remove("hidden");
   renderTableRows();

@@ -127,7 +127,7 @@ def generate_gemini_report(
         ],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 650,
+            "maxOutputTokens": 520,
         },
     }
 
